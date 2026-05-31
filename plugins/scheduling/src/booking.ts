@@ -3,6 +3,27 @@ import type { CreatedVia, AppointmentStatus } from "@smb/core-domain";
 import { reserve } from "./reserve";
 import { DuplicateIdemError } from "./errors";
 
+/**
+ * DEFERRED DECISIONS (recorded intentionally, revisit in later phases):
+ *
+ * 1. idemKey semantics. `idemKey` is a per-logical-attempt, server-minted
+ *    token. The idempotency pre-check in `hold` returns the existing booking
+ *    id REGARDLESS of status. A retry that arrives after the logical action was
+ *    cancelled is degenerate and returns the terminal (cancelled) booking id —
+ *    which is safe now that `confirmBooking` won't resurrect a terminal
+ *    booking. A genuinely NEW attempt must mint a NEW idemKey.
+ *
+ * 2. Idempotency lookup is keyed on `idem_key` ALONE (not `tenant_id`). This is
+ *    correct under the platform's current single-tenant-per-deployment model.
+ *    Revisit (index + lookup on `(tenant_id, idem_key)`) if/when multi-tenant.
+ *
+ * 3. Typed error-classification of raw D1_ERRORs for confirm/cancel conflicts
+ *    is deferred to the consuming layers (intake-agent / payments phases),
+ *    which don't exist yet. With the status guard below, confirm/cancel are
+ *    no-ops on terminal bookings rather than error-raising, so there's no raw
+ *    error to classify on the normal path.
+ */
+
 export interface HoldInput {
   tenantId: string;
   resourceId: string;
@@ -89,6 +110,14 @@ export async function hold(
  * transactions, so d1.batch([...]) is the only all-or-nothing primitive. A
  * partial flip would corrupt the partial-index invariant (e.g. header
  * cancelled but cells still 'held' keeps the slot blocked).
+ *
+ * Both UPDATEs are scoped to the ACTIVE statuses ('held','pending_payment',
+ * 'confirmed'). This makes the transition a no-op on a terminal booking
+ * (cancelled/no_show/completed): confirm cannot resurrect a cancelled booking
+ * whose cell was already re-booked by someone else, and cancel of an
+ * already-cancelled booking is cleanly idempotent. The partial unique index
+ * also enforces no-double-book on UPDATE, but the guard turns the conflict
+ * into a silent no-op rather than a rolled-back D1 error.
  */
 async function setStatus(
   d1: D1Database,
@@ -97,10 +126,14 @@ async function setStatus(
 ): Promise<void> {
   await d1.batch([
     d1
-      .prepare("UPDATE sched_booking SET status = ? WHERE id = ?")
+      .prepare(
+        "UPDATE sched_booking SET status = ? WHERE id = ? AND status IN ('held','pending_payment','confirmed')"
+      )
       .bind(status, bookingId),
     d1
-      .prepare("UPDATE sched_cell SET status = ? WHERE booking_id = ?")
+      .prepare(
+        "UPDATE sched_cell SET status = ? WHERE booking_id = ? AND status IN ('held','pending_payment','confirmed')"
+      )
       .bind(status, bookingId),
   ]);
 }

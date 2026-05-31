@@ -64,4 +64,60 @@ describe("booking lifecycle", () => {
     });
     expect(again.id).toBeDefined();
   });
+
+  it("re-confirming a cancelled booking cannot resurrect a re-booked cell", async () => {
+    const cell = ["2026-04-01T16:00:00.000Z"];
+    const first = await hold(env.DB, {
+      ...baseHold,
+      cellStarts: cell,
+      idemKey: "rc1",
+    });
+    await cancelBooking(env.DB, first.id);
+    // someone else takes the freed cell
+    const second = await hold(env.DB, {
+      ...baseHold,
+      customerRef: "c9",
+      cellStarts: cell,
+      idemKey: "rc2",
+    });
+    // try to resurrect the first booking — must NOT create a 2nd active row
+    await confirmBooking(env.DB, first.id);
+    const active = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM sched_cell WHERE resource_id=? AND cell_start=? AND status IN ('held','pending_payment','confirmed')"
+    )
+      .bind(baseHold.resourceId, cell[0])
+      .first();
+    expect((active as { n: number }).n).toBe(1);
+    // and the first booking stayed terminal
+    const b = await getBooking(env.DB, first.id);
+    expect(b?.status).toBe("cancelled");
+    // sanity: the second booking is the live one
+    expect(second.id).toBeDefined();
+  });
+
+  it("a multi-cell hold writes and flips all its cells together", async () => {
+    const cells = [
+      "2026-04-01T17:00:00.000Z",
+      "2026-04-01T17:15:00.000Z",
+      "2026-04-01T17:30:00.000Z",
+    ];
+    const { id } = await hold(env.DB, {
+      ...baseHold,
+      cellStarts: cells,
+      idemKey: "mc1",
+    });
+    const before = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM sched_cell WHERE booking_id=?"
+    )
+      .bind(id)
+      .first();
+    expect((before as { n: number }).n).toBe(3);
+    await confirmBooking(env.DB, id);
+    const confirmed = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM sched_cell WHERE booking_id=? AND status='confirmed'"
+    )
+      .bind(id)
+      .first();
+    expect((confirmed as { n: number }).n).toBe(3);
+  });
 });
