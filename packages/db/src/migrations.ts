@@ -43,9 +43,11 @@ const m0001_scheduling: Migration = {
 
 		// The heart of the engine: at most one ACTIVE row per (resource, cell).
 		// Cancelled / no_show rows fall outside the partial index, so a cell can
-		// be re-booked once its prior holder is released. The status list is a
-		// fixed, code-controlled literal predicate (no user input) — matching
-		// EmDash's partial-index style (e.g. `WHERE user_id IS NOT NULL`).
+		// be re-booked once its prior holder is released. `completed` is excluded
+		// because a completed cell is necessarily in the past; the lifecycle must
+		// never write `completed` to a future cell. The status list is a fixed,
+		// code-controlled literal predicate (no user input) — matching EmDash's
+		// partial-index style (e.g. `WHERE user_id IS NOT NULL`).
 		await sql`
 			CREATE UNIQUE INDEX IF NOT EXISTS ${sql.ref("sched_one_active_per_cell")}
 			ON ${sql.ref("sched_cell")} (resource_id, cell_start)

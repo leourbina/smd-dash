@@ -3,6 +3,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureSchema } from "../src/ensureSchema";
 
+/** Same key `ensureSchema` uses for its per-isolate ready flag. */
+const READY = Symbol.for("smb:schema-ready");
+
 beforeAll(async () => {
 	await ensureSchema(env.DB);
 });
@@ -12,6 +15,26 @@ describe("0001 schema + partial unique index", () => {
 		// beforeAll already ran it once; a second call must be a no-op, not throw.
 		await ensureSchema(env.DB);
 		await expect(ensureSchema(env.DB)).resolves.toBeUndefined();
+	});
+
+	it("re-runs cleanly against an already-migrated DB (guard cleared)", async () => {
+		// Clear the per-isolate latch so the Migrator actually runs again. Against
+		// an already-migrated DB it must be a clean no-op (migrations recorded),
+		// proving a real second run doesn't throw or corrupt anything.
+		delete (globalThis as Record<symbol, unknown>)[READY];
+		await expect(ensureSchema(env.DB)).resolves.toBeUndefined();
+	});
+
+	it("two concurrent ensureSchema calls both resolve (race path)", async () => {
+		// Clear the guard, then fire two in parallel. Either both no-op (DB already
+		// migrated) or the loser hits the race-recovery path; the contract is that
+		// BOTH resolve to success — never throw.
+		delete (globalThis as Record<symbol, unknown>)[READY];
+		const results = await Promise.allSettled([
+			ensureSchema(env.DB),
+			ensureSchema(env.DB),
+		]);
+		expect(results.every((r) => r.status === "fulfilled")).toBe(true);
 	});
 
 	it("creates the booking + cell tables", async () => {

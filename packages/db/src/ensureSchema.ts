@@ -8,15 +8,18 @@
  * survives Vite module duplication), applying migration `0001` to bring the
  * schema up to date.
  *
- * Concurrent-migration safety mirrors EmDash's migration runner: Kysely's
- * `acquireMigrationLock` is a no-op for SQLite/D1, so two isolates can both try
- * to `INSERT INTO _smb_migrations` for the same migration name. The loser
- * surfaces a `UNIQUE constraint failed: _smb_migrations` error, which is
- * benign — another isolate is applying the same schema. We wait for it to
- * finish (verifying the applied-migration count) rather than rethrowing.
+ * Concurrent-migration safety mirrors EmDash's migration runner
+ * (`reference/emdash/.../migrations/runner.ts`): Kysely's `acquireMigrationLock`
+ * is a no-op for SQLite/D1, so two isolates can both try to
+ * `INSERT INTO _smb_migrations` for the same migration name. The loser surfaces
+ * a `UNIQUE constraint failed: _smb_migrations` error, which is benign —
+ * another isolate is applying the same schema. We wait for it to finish
+ * (verifying the applied-migration count), and only treat the run as ready if
+ * the wait CONFIRMS the schema is fully migrated; on an unconfirmed timeout we
+ * rethrow rather than latch a false "ready".
  */
 
-import { Kysely, Migrator, type MigrationProvider, sql } from "kysely";
+import { Kysely, type Migration, Migrator, type MigrationProvider, sql } from "kysely";
 import { D1Dialect } from "kysely-d1";
 
 import { SMB_MIGRATIONS } from "./migrations";
@@ -42,6 +45,15 @@ const MIGRATION_LOCK_TABLE = "_smb_migrations_lock";
  */
 const RACE_RE = /UNIQUE constraint failed: _smb_migrations/i;
 
+/**
+ * Detects "migration table does not exist yet" — the normal state on a fresh
+ * database before the first migration runs. Phrasing varies by driver
+ * (`no such table: _smb_migrations` for sqlite/D1, `... does not exist` for
+ * Postgres). We only swallow THIS class of error in `appliedCount`; everything
+ * else is rethrown so real DB faults aren't masked behind a 10s busy-wait.
+ */
+const MISSING_TABLE_RE = /no such table|does not exist/i;
+
 /** How long to wait for a concurrent migrator before giving up. */
 const RACE_WAIT_MS = 10_000;
 /** Poll interval while waiting for a concurrent migrator. */
@@ -52,16 +64,40 @@ export function makeDb(d1: D1Database): Kysely<Database> {
 }
 
 class SmbProvider implements MigrationProvider {
-	async getMigrations(): Promise<Record<string, import("kysely").Migration>> {
+	async getMigrations(): Promise<Record<string, Migration>> {
 		return SMB_MIGRATIONS;
 	}
 }
 
 /**
- * Read the count of applied migrations. Returns `null` when the migration
- * table does not exist yet (the normal state before the first migration runs).
- * Any other error is swallowed as `null` here because this is only used by the
- * race-recovery wait loop, where the worst case is a benign extra poll.
+ * Extract the deepest error message available, walking `error.cause`. Kysely
+ * frequently leaves the top-level message empty and puts the real driver text
+ * (e.g. `UNIQUE constraint failed: _smb_migrations.name`) in `cause`. Mirrors
+ * EmDash's `deepErrorMessage`.
+ */
+function deepErrorMessage(error: unknown): string {
+	if (error instanceof Error) {
+		const own = error.message ?? "";
+		if (error.cause) {
+			const causeMsg = deepErrorMessage(error.cause);
+			return own ? `${own}: ${causeMsg}` : causeMsg;
+		}
+		return own;
+	}
+	if (typeof error === "string") return error;
+	try {
+		return JSON.stringify(error);
+	} catch {
+		return String(error);
+	}
+}
+
+/**
+ * Read the count of applied migrations. Returns `null` ONLY when the migration
+ * table does not exist yet (the normal pre-first-migration state). Any other
+ * error is rethrown so the race-recovery wait loop doesn't mask connection
+ * failures, permission errors, or other driver problems behind a bogus
+ * "we're done" verdict — matching EmDash's `getAppliedMigrationCount`.
  */
 async function appliedCount(db: Kysely<Database>): Promise<number | null> {
 	try {
@@ -70,8 +106,11 @@ async function appliedCount(db: Kysely<Database>): Promise<number | null> {
 		`.execute(db);
 		const row = r.rows[0];
 		return row ? Number(row.n) : 0;
-	} catch {
-		return null; // table doesn't exist yet
+	} catch (error) {
+		if (MISSING_TABLE_RE.test(deepErrorMessage(error))) {
+			return null; // table doesn't exist yet
+		}
+		throw error;
 	}
 }
 
@@ -89,19 +128,33 @@ export async function ensureSchema(d1: D1Database): Promise<void> {
 
 	const { error } = await migrator.migrateToLatest();
 	if (error) {
-		const msg = String((error as { message?: string })?.message ?? error);
+		const msg = deepErrorMessage(error);
 		if (RACE_RE.test(msg)) {
-			// Another isolate is applying the same schema. Wait for it to finish.
+			// Another isolate is applying the same schema. Wait for it to finish,
+			// and only proceed if the wait CONFIRMS the schema is fully migrated.
 			const deadline = Date.now() + RACE_WAIT_MS;
+			let settled = false;
 			while (Date.now() < deadline) {
 				const n = await appliedCount(db);
-				if (n !== null && n >= MIGRATION_COUNT) break;
+				if (n !== null && n >= MIGRATION_COUNT) {
+					settled = true;
+					break;
+				}
 				await new Promise((r) => setTimeout(r, RACE_POLL_MS));
+			}
+			if (!settled) {
+				// A winner may have committed during the final poll gap — re-check
+				// once. If still unconfirmed, fail loudly rather than latching a
+				// false "ready" for a schema that may not exist.
+				const n = await appliedCount(db);
+				if (n === null || n < MIGRATION_COUNT) throw error;
 			}
 		} else {
 			throw error;
 		}
 	}
 
+	// Reached only on a confirmed-success path (clean migrate, or a race wait
+	// that verified the schema). Latch the per-isolate ready flag.
 	(globalThis as Record<symbol, unknown>)[READY] = true;
 }
