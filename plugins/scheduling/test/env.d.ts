@@ -1,0 +1,7 @@
+import "@cloudflare/vitest-pool-workers";
+
+declare module "cloudflare:test" {
+  interface ProvidedEnv {
+    DB: D1Database;
+  }
+}
