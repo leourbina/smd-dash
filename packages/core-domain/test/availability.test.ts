@@ -31,7 +31,9 @@ describe("freeSlotStarts", () => {
     const slots = freeSlotStarts({
       ...base, localDate: "2026-03-09", serviceCells: 2, occupied,
     });
-    // 13:00 needs 13:00+13:30; 13:30 is taken -> 13:00 excluded
+    // 13:00 needs cells 13:00+13:30; 13:30 is taken -> 13:00 excluded
     expect(slots).not.toContain("2026-03-09T13:00:00.000Z");
+    // 14:00 needs cells 14:00+14:30, both free -> still offered
+    expect(slots).toContain("2026-03-09T14:00:00.000Z");
   });
 });
