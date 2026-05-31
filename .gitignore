@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+.astro/
+.output/
+build/
+
+# Cloudflare / Wrangler local state
+.wrangler/
+.dev.vars
+.mf/
+
+# Env / secrets (never commit)
+.env
+.env.*
+!.env.example
+
+# Read-only reference checkout of EmDash source (not vendored, not tracked)
+reference/
+
+# Logs
+logs/
+*.log
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Local agent settings (machine-specific)
+.claude/settings.local.json

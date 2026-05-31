@@ -1,0 +1,2056 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scheduling Correctness Core — Implementation Plan</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,300..900,0..100;1,9..144,300..900,0..100&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+:root {
+  --paper: #f3ede0;
+  --paper-dark: #e8dec6;
+  --ink: #1a1612;
+  --ink-muted: #6b5d4f;
+  --accent: #b8492a;
+  --accent-deep: #7a2e18;
+  --rule: #c8b89c;
+  --check: #6b8e6f;
+  --code-bg: #ebe3d0;
+  --highlight: #f0d570;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  font-family: "Newsreader", Georgia, serif;
+  font-optical-sizing: auto;
+  font-size: 18px;
+  line-height: 1.65;
+  color: var(--ink);
+  background: var(--paper);
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(26,22,18,0.04) 1px, transparent 0),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.06 0'/></filter><rect width='200' height='200' filter='url(%23n)'/></svg>");
+  background-size: 22px 22px, 220px 220px;
+  animation: pageLoad 0.5s ease-out;
+}
+
+@keyframes pageLoad { from { opacity: 0; } to { opacity: 1; } }
+
+.rail {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(243,237,224,0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--rule);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--ink-muted);
+}
+.rail-inner {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.6rem 1.5rem;
+}
+.rail-progress { flex: 1; height: 4px; background: var(--paper-dark); border-radius: 2px; overflow: hidden; }
+.rail-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.4s cubic-bezier(.22,.61,.36,1); }
+.rail .pct { color: var(--accent); font-weight: 700; min-width: 5ch; text-align: right; }
+.rail button {
+  background: transparent;
+  border: 1px solid var(--rule);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.18em;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.rail button:hover, .rail button.on { color: var(--accent); border-color: var(--accent); }
+.rail button.on { background: rgba(184,73,42,0.08); }
+
+.page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 3.5rem 1.5rem 6rem;
+  position: relative;
+}
+
+.eyebrow {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 0 0 1.5rem;
+  display: flex; gap: 1rem; align-items: center;
+}
+.eyebrow::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+
+h1 {
+  font-family: "Fraunces", Georgia, serif;
+  font-variation-settings: "opsz" 144, "SOFT" 40;
+  font-weight: 700;
+  font-size: clamp(2.75rem, 7vw, 5rem);
+  line-height: 0.95;
+  margin: 0 0 1.75rem;
+  letter-spacing: -0.025em;
+}
+h1 em { font-style: italic; color: var(--accent-deep); font-variation-settings: "opsz" 144, "SOFT" 100; }
+
+.meta {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--ink-muted);
+  border-top: 1px solid var(--rule);
+  padding-top: 1rem;
+  display: flex; gap: 2.5rem; flex-wrap: wrap;
+  margin: 0 0 2.5rem;
+}
+.meta b { color: var(--ink); font-weight: 500; margin-right: 0.4rem; }
+
+.intro p {
+  font-size: 1.05rem;
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+  border-left: 2px solid var(--rule);
+}
+.intro p strong {
+  font-family: "Fraunces", serif;
+  font-variation-settings: "opsz" 14;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--accent);
+  display: block;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  margin-bottom: 0.15rem;
+}
+
+.handoff {
+  background: var(--paper-dark);
+  border-left: 3px solid var(--accent);
+  padding: 1rem 1.25rem;
+  margin: 2rem 0 0;
+  font-size: 0.95rem;
+  font-style: italic;
+}
+.handoff strong { font-style: normal; color: var(--accent-deep); }
+
+.tasks-header {
+  display: flex; align-items: baseline; gap: 1.5rem;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 0.5rem;
+  margin: 5rem 0 0;
+}
+.tasks-header h2 {
+  font-family: "Fraunces", serif;
+  font-variation-settings: "opsz" 72;
+  font-weight: 600; font-style: italic;
+  font-size: 2rem; margin: 0; letter-spacing: -0.01em;
+}
+.tasks-header .count {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.78rem; color: var(--ink-muted); letter-spacing: 0.12em;
+}
+
+.phase-divider {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.72rem; letter-spacing: 0.26em; text-transform: uppercase;
+  color: var(--accent-deep); margin: 3.5rem 0 0; padding-top: 1.25rem;
+  border-top: 2px solid var(--rule);
+}
+
+.task {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: 1.75rem;
+  padding: 2.25rem 0 2.5rem;
+  border-bottom: 1px dashed var(--rule);
+  animation: taskIn 0.55s ease-out both;
+  scroll-margin-top: 5rem;
+}
+.task:nth-of-type(1) { animation-delay: 0.08s; }
+.task:nth-of-type(2) { animation-delay: 0.16s; }
+.task:nth-of-type(3) { animation-delay: 0.24s; }
+.task:nth-of-type(4) { animation-delay: 0.32s; }
+.task:nth-of-type(5) { animation-delay: 0.40s; }
+.task:nth-of-type(n+6) { animation-delay: 0.48s; }
+@keyframes taskIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+.task-num {
+  font-family: "Fraunces", serif;
+  font-variation-settings: "opsz" 144, "SOFT" 30;
+  font-size: 3.75rem; font-weight: 400; font-style: italic;
+  color: var(--accent); line-height: 0.9; text-align: right; padding-top: 0.25rem;
+  transition: transform 0.3s, color 0.3s;
+}
+.task.complete .task-num { color: var(--check); }
+
+.task-body h3 {
+  font-family: "Fraunces", serif;
+  font-variation-settings: "opsz" 72, "SOFT" 50;
+  font-weight: 600; font-size: 1.65rem; line-height: 1.2;
+  margin: 0.25rem 0 1.25rem; letter-spacing: -0.015em;
+  transition: color 0.3s;
+}
+.task.complete .task-body h3 { color: var(--ink-muted); }
+
+.files {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.78rem;
+  background: rgba(184,73,42,0.05);
+  border-left: 2px solid var(--accent);
+  padding: 0.75rem 1rem;
+  margin: 0 0 1.75rem;
+  list-style: none;
+}
+.files li { display: flex; gap: 0.5rem; padding: 0.18rem 0; color: var(--ink-muted); }
+.files li::before { content: "─"; color: var(--accent); flex-shrink: 0; }
+.files li b {
+  color: var(--ink); font-weight: 500; letter-spacing: 0.05em;
+  text-transform: uppercase; min-width: 4.5rem; display: inline-block;
+}
+
+ol.steps { list-style: none; padding: 0; margin: 0; }
+ol.steps > li.step {
+  display: grid;
+  grid-template-columns: 2.25rem 1fr;
+  gap: 0.5rem;
+  margin: 1.35rem 0;
+  transition: opacity 0.25s;
+}
+.check {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.95rem;
+  padding-top: 0.2rem;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.2s, transform 0.15s;
+}
+.check:hover { color: var(--accent-deep); transform: scale(1.1); }
+.step.done .check { color: var(--check); }
+.step.done .step-title {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--rule);
+  text-decoration-thickness: 1px;
+}
+.step-title {
+  font-family: "Fraunces", serif;
+  font-variation-settings: "opsz" 14;
+  font-weight: 600;
+  font-size: 1.08rem;
+  letter-spacing: -0.005em;
+  display: block;
+  margin-bottom: 0.2rem;
+  transition: color 0.25s;
+}
+.step p { margin: 0.35rem 0; font-size: 0.96rem; }
+
+body.hide-done .step.done { display: none; }
+
+pre {
+  position: relative;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  background: var(--code-bg);
+  border-left: 3px solid var(--accent);
+  padding: 0.85rem 1.1rem;
+  margin: 0.6rem 0;
+  overflow-x: auto;
+}
+pre code { background: none; color: var(--ink); padding: 0; font: inherit; }
+
+.copy-btn {
+  position: absolute;
+  top: 0.4rem; right: 0.45rem;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  color: var(--ink-muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  padding: 0.18rem 0.45rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.2s;
+}
+pre:hover .copy-btn { opacity: 1; }
+.copy-btn:hover { color: var(--accent); border-color: var(--accent); }
+.copy-btn.copied { color: var(--check); border-color: var(--check); }
+
+code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.82em;
+  background: var(--code-bg);
+  padding: 0.1em 0.4em;
+  border-radius: 2px;
+  color: var(--accent-deep);
+}
+
+table { border-collapse: collapse; width: 100%; margin: 1.25rem 0; font-size: 0.95rem; }
+table th, table td {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.6rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+table th {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--ink-muted);
+  border-bottom: 2px solid var(--ink);
+}
+
+.toc {
+  position: fixed;
+  right: 1.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: flex; flex-direction: column;
+  gap: 0.15rem;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.72rem;
+}
+.toc a {
+  color: var(--ink-muted);
+  text-decoration: none;
+  padding: 0.2rem 0.55rem;
+  border-right: 2px solid transparent;
+  transition: all 0.2s;
+}
+.toc a.active { color: var(--accent); border-right-color: var(--accent); font-weight: 700; }
+.toc a:hover { color: var(--accent); }
+.toc a.done { color: var(--check); }
+.toc a.done.active { border-right-color: var(--check); color: var(--check); }
+@media (max-width: 1180px) { .toc { display: none; } }
+
+::selection { background: var(--highlight); color: var(--ink); }
+
+@media print {
+  body { background: white; animation: none; }
+  body::before, .page::before { display: none; }
+  .rail, .toc, .copy-btn { display: none !important; }
+  .page { max-width: none; padding: 1rem 1.5rem; }
+  .task { break-inside: avoid; animation: none; }
+  pre { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+
+<div class="rail">
+  <div class="rail-inner">
+    <span>scheduling-core</span>
+    <span class="pct" id="pct">0%</span>
+    <div class="rail-progress"><div class="rail-fill" id="bar"></div></div>
+    <span><span id="done-count">0</span> / <span id="total-count">0</span></span>
+    <button id="filter-toggle" title="Hide completed steps (/)">Hide done</button>
+  </div>
+</div>
+
+<nav class="toc" id="toc" aria-label="Task navigation"></nav>
+
+<div class="page">
+
+  <p class="eyebrow">Implementation Plan &middot; 2026-05-31</p>
+  <h1>Scheduling correctness <em>core</em></h1>
+
+  <p class="meta">
+    <span><b>Status</b>Draft</span>
+    <span><b>Stack</b>pnpm · TypeScript · EmDash 0.15 · Cloudflare D1 · Kysely · Vitest workers-pool</span>
+    <span><b>Est.</b>10 tasks</span>
+  </p>
+
+  <div class="intro">
+    <p><strong>Goal</strong>Stand up the pnpm monorepo and build the no-double-book scheduling engine: discrete-grid bookings in our own D1 tables, an atomic <code>env.DB.batch()</code> reserve guarded by a partial UNIQUE index, minute-level hold expiry via a Workers Cron Trigger sweep, and timezone-correct availability. This is Phase 0 + Phase 1 of <code>PLATFORM_SPEC.v2.md</code> — the correctness core and the project's main risk.</p>
+    <p><strong>Architecture</strong>Our plugins are EmDash <em>native</em> (in-process) plugins. The plugin <code>ctx</code> exposes no SQL, so we reach real D1 the way EmDash's own code does — a Kysely instance over the <code>DB</code> binding for reads, and the raw <code>D1Database</code> binding for the atomic reserve. Schema is owned by our own Kysely <code>Migrator</code> (<code>_smb_migrations</code> table) run from a lazy first-touch guard, not <code>plugin:install</code> (which does not auto-fire for native plugins). The reserve MUST use <code>D1Database.batch()</code> — D1 has no interactive transactions and EmDash's <code>withTransaction()</code> silently degrades to non-atomic, which would let double-books through.</p>
+    <p><strong>Scope &amp; deferrals</strong>This plan covers spec §13 Phase 0 + Phase 1. Availability (Task 4) implements the timezone/DST-correct projection of daily working-hour windows onto the grid — the load-bearing correctness risk. Full <strong>RRULE recurrence + exception dates</strong> (spec §4.3) is intentionally <em>deferred</em> to the Phase 2 availability-editor cycle: it is an additive layer over the same <code>freeSlotStarts</code> primitive (expand the RRULE to a set of local dates, then call the existing function per date), and carries no new correctness risk. Payments, intake-agent, notifications, analytics, and MCP are out of scope for this plan (later phases / later plans).</p>
+  </div>
+
+  <div class="handoff">
+    <strong>For agentic workers:</strong> use <code>superpowers:subagent-driven-development</code> (recommended) or <code>superpowers:executing-plans</code> to implement task-by-task. Each step starts with a literal <code>[ ]</code> marker that gets toggled to <code>[x]</code> on completion. Source of truth for the EmDash API is the read-only clone at <code>reference/emdash/</code>; if a signature here conflicts with it, the source wins — flag it.
+  </div>
+
+  <p class="phase-divider">Phase 0 · Scaffold &amp; foundations (tasks 1–5)</p>
+
+  <div class="tasks-header">
+    <h2>The tasks</h2>
+    <span class="count">10 TASKS &middot; j/k to navigate</span>
+  </div>
+
+  <!-- ===================== TASK 1 ===================== -->
+  <article class="task" id="t1">
+    <div class="task-num">01</div>
+    <div class="task-body">
+      <h3>pnpm monorepo skeleton</h3>
+      <ul class="files">
+        <li><b>Create</b><code>pnpm-workspace.yaml</code></li>
+        <li><b>Create</b><code>package.json</code></li>
+        <li><b>Create</b><code>tsconfig.base.json</code></li>
+        <li><b>Verify</b><code>.gitignore</code> (already exists — confirm it ignores <code>node_modules/</code>, <code>.wrangler/</code>, <code>reference/</code>)</li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the workspace manifest</span>
+            <p>File <code>pnpm-workspace.yaml</code>:</p>
+            <pre><code>packages:
+  - "apps/*"
+  - "packages/*"
+  - "plugins/*"</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the root package.json</span>
+            <pre><code>{
+  "name": "smb-dash",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "&gt;=22.12.0" },
+  "scripts": {
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0",
+    "@cloudflare/vitest-pool-workers": "^0.5.0",
+    "wrangler": "^3.90.0"
+  }
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the base tsconfig</span>
+            <p>File <code>tsconfig.base.json</code> — strict, matches EmDash's compiler posture (<code>reference/emdash/.claude/CLAUDE.md</code> § Toolchain):</p>
+            <pre><code>{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "verbatimModuleSyntax": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "composite": true
+  }
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Install and verify the toolchain resolves</span>
+            <p>Run: <code>pnpm install</code></p>
+            <p>Expected: completes with a generated <code>pnpm-lock.yaml</code>, no errors.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add pnpm-workspace.yaml package.json tsconfig.base.json pnpm-lock.yaml
+git commit -m "chore: pnpm monorepo skeleton"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 2 ===================== -->
+  <article class="task" id="t2">
+    <div class="task-num">02</div>
+    <div class="task-body">
+      <h3>Scaffold the EmDash site (apps/site)</h3>
+      <ul class="files">
+        <li><b>Create</b><code>apps/site/</code> (via <code>create-emdash</code>)</li>
+        <li><b>Modify</b><code>apps/site/package.json</code> (pin <code>emdash</code>)</li>
+        <li><b>Modify</b><code>apps/site/astro.config.mjs</code></li>
+        <li><b>Create</b><code>apps/site/wrangler.jsonc</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Scaffold EmDash into apps/site</span>
+            <p>Run (Node v22.12+). When prompted, choose the <em>blank</em> or <em>starter</em> template and the Cloudflare option:</p>
+            <pre><code>pnpm create emdash@latest apps/site</code></pre>
+            <p>This is interactive. Accept defaults; we overwrite config below. If it refuses a non-empty dir, scaffold to a temp dir and move the contents into <code>apps/site/</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Pin the EmDash version</span>
+            <p>EmDash is pre-1.0 and drifts fast. In <code>apps/site/package.json</code>, pin the exact minor we verified against (the reference clone is <code>0.15.0</code>):</p>
+            <pre><code>"dependencies": {
+  "emdash": "0.15.0",
+  "@emdash-cms/cloudflare": "0.15.0",
+  "@emdash-cms/admin": "0.15.0"
+}</code></pre>
+            <p>Then run <code>pnpm install</code> at the repo root. (Confirm the exact published version with <code>npm view emdash version</code>; if <code>0.15.0</code> is unavailable, pin the closest <code>0.15.x</code> and note it.)</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Configure the Astro integration for D1 + R2</span>
+            <p>Overwrite <code>apps/site/astro.config.mjs</code> (mirrors <code>reference/emdash/docs/.../deployment/cloudflare.mdx</code>):</p>
+            <pre><code>import { defineConfig } from "astro/config";
+import cloudflare from "@astrojs/cloudflare";
+import emdash from "emdash/astro";
+import { d1, r2 } from "@emdash-cms/cloudflare";
+
+export default defineConfig({
+  output: "server",
+  adapter: cloudflare(),
+  integrations: [
+    emdash({
+      database: d1({ binding: "DB" }),
+      storage: r2({ binding: "MEDIA" }),
+      // native scheduling plugin is added in Task 9
+    }),
+  ],
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the wrangler config</span>
+            <p>File <code>apps/site/wrangler.jsonc</code> (the custom worker entry + cron trigger are added in Task 10):</p>
+            <pre><code>{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smb-dash-site",
+  "compatibility_date": "2026-02-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [{ "binding": "DB", "database_name": "smb-dash-db" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "smb-dash-media" }]
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Verify the scaffold builds and typechecks</span>
+            <p>Run: <code>pnpm --filter ./apps/site build</code> then <code>pnpm typecheck</code></p>
+            <p>Expected: Astro build succeeds; no type errors. (You do not need a Cloudflare account yet — local build only.)</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add apps/site
+git commit -m "chore: scaffold EmDash site (apps/site), pinned to 0.15.x"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 3 ===================== -->
+  <article class="task" id="t3">
+    <div class="task-num">03</div>
+    <div class="task-body">
+      <h3>core-domain: types + discrete-grid math</h3>
+      <ul class="files">
+        <li><b>Create</b><code>packages/core-domain/package.json</code></li>
+        <li><b>Create</b><code>packages/core-domain/tsconfig.json</code></li>
+        <li><b>Create</b><code>packages/core-domain/src/types.ts</code></li>
+        <li><b>Create</b><code>packages/core-domain/src/grid.ts</code></li>
+        <li><b>Test</b><code>packages/core-domain/test/grid.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the package manifest + tsconfig</span>
+            <p>File <code>packages/core-domain/package.json</code>:</p>
+            <pre><code>{
+  "name": "@smb/core-domain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": { ".": "./src/index.ts" }
+}</code></pre>
+            <p>File <code>packages/core-domain/tsconfig.json</code>:</p>
+            <pre><code>{ "extends": "../../tsconfig.base.json", "include": ["src", "test"] }</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Define the domain types</span>
+            <p>File <code>packages/core-domain/src/types.ts</code> (from spec §3):</p>
+            <pre><code>export type ISODateTime = string; // UTC, e.g. "2026-03-08T13:00:00.000Z"
+export type TenantId = string;    // == client slug
+
+export interface Resource {
+  id: string; tenantId: TenantId; displayName: string;
+  timezone: string;        // IANA
+  serviceIds: string[];
+  gridMinutes: number;     // cell size, e.g. 15 or 30
+}
+
+export interface Service {
+  id: string; tenantId: TenantId; name: string;
+  durationMinutes: number;
+  bufferBeforeMin: number;
+  bufferAfterMin: number;
+  currency?: string;
+  paymentPolicy: "none" | "on_site" | "deposit" | "full";
+  priceMinorUnits?: number;
+  depositMinorUnits?: number;
+}
+
+export type AppointmentStatus =
+  | "held" | "pending_payment" | "confirmed"
+  | "cancelled" | "no_show" | "completed";
+
+export type CreatedVia = "web" | "voice" | "whatsapp" | "admin";
+
+export interface Appointment {
+  id: string; tenantId: TenantId; resourceId: string; serviceId: string;
+  customerRef: string;
+  start: ISODateTime; end: ISODateTime;
+  status: AppointmentStatus;
+  idempotencyKey: string;
+  createdVia: CreatedVia;
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the failing test for grid math</span>
+            <p>File <code>packages/core-domain/test/grid.test.ts</code>. <code>occupiedCellStarts</code> turns an appointment + buffers into the exact UTC cell-start strings it occupies on a grid:</p>
+            <pre><code>import { describe, it, expect } from "vitest";
+import { occupiedCellStarts, requiredCells } from "../src/grid";
+
+describe("requiredCells", () =&gt; {
+  it("ceils total span over grid size", () =&gt; {
+    expect(requiredCells(30, 0, 0, 15)).toBe(2);
+    expect(requiredCells(30, 10, 5, 15)).toBe(3); // 45min -&gt; 3 cells
+  });
+});
+
+describe("occupiedCellStarts", () =&gt; {
+  it("returns aligned, contiguous UTC cell starts incl. buffers", () =&gt; {
+    const cells = occupiedCellStarts("2026-03-08T13:00:00.000Z", 30, 0, 0, 15);
+    expect(cells).toEqual([
+      "2026-03-08T13:00:00.000Z",
+      "2026-03-08T13:15:00.000Z",
+    ]);
+  });
+
+  it("aligns a buffer-shifted window down to the grid", () =&gt; {
+    // start 13:10, 30min duration, 10min before-buffer, grid 15
+    // window = [13:00, 13:40) -&gt; cells 13:00,13:15,13:30
+    const cells = occupiedCellStarts("2026-03-08T13:10:00.000Z", 30, 10, 0, 15);
+    expect(cells).toEqual([
+      "2026-03-08T13:00:00.000Z",
+      "2026-03-08T13:15:00.000Z",
+      "2026-03-08T13:30:00.000Z",
+    ]);
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run it to confirm it fails</span>
+            <p>Run: <code>pnpm --filter @smb/core-domain test</code></p>
+            <p>Expected: FAIL — <code>occupiedCellStarts</code> / <code>requiredCells</code> not exported.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Implement grid.ts</span>
+            <p>File <code>packages/core-domain/src/grid.ts</code> — pure, epoch-based, no timezone needed (cells are absolute instants):</p>
+            <pre><code>export function requiredCells(
+  durationMinutes: number, bufferBeforeMin: number,
+  bufferAfterMin: number, gridMinutes: number,
+): number {
+  const total = bufferBeforeMin + durationMinutes + bufferAfterMin;
+  return Math.ceil(total / gridMinutes);
+}
+
+/** UTC cell-start ISO strings the appointment occupies, buffers included. */
+export function occupiedCellStarts(
+  apptStartUtc: string, durationMinutes: number,
+  bufferBeforeMin: number, bufferAfterMin: number, gridMinutes: number,
+): string[] {
+  const step = gridMinutes * 60_000;
+  const apptStart = Date.parse(apptStartUtc);
+  const windowStart = apptStart - bufferBeforeMin * 60_000;
+  const windowEnd = apptStart + (durationMinutes + bufferAfterMin) * 60_000;
+  const firstCell = Math.floor(windowStart / step) * step;
+  const out: string[] = [];
+  for (let t = firstCell; t &lt; windowEnd; t += step) {
+    out.push(new Date(t).toISOString());
+  }
+  return out;
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the barrel and re-run tests</span>
+            <p>File <code>packages/core-domain/src/index.ts</code>:</p>
+            <pre><code>export * from "./types";
+export * from "./grid";
+export * from "./availability";</code></pre>
+            <p>(The <code>./availability</code> export is added in Task 4; create the file empty now or add the line in Task 4 — to keep the build green, add <code>export {};</code> to a placeholder <code>src/availability.ts</code> for now.)</p>
+            <p>Run: <code>pnpm --filter @smb/core-domain test</code> — Expected: PASS.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add packages/core-domain
+git commit -m "feat(core-domain): domain types + discrete-grid cell math"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 4 ===================== -->
+  <article class="task" id="t4">
+    <div class="task-num">04</div>
+    <div class="task-body">
+      <h3>core-domain: timezone-correct availability (DST test)</h3>
+      <ul class="files">
+        <li><b>Modify</b><code>packages/core-domain/package.json</code> (add <code>luxon</code>)</li>
+        <li><b>Create</b><code>packages/core-domain/src/availability.ts</code></li>
+        <li><b>Test</b><code>packages/core-domain/test/availability.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Add luxon for IANA timezone math</span>
+            <p>Run: <code>pnpm --filter @smb/core-domain add luxon</code> and <code>pnpm --filter @smb/core-domain add -D @types/luxon</code></p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the failing availability test, incl. a DST boundary</span>
+            <p>File <code>packages/core-domain/test/availability.test.ts</code>. The DST case is the load-bearing assertion: a 09:00 local slot maps to a different UTC instant on either side of the US spring-forward (2026-03-08, EST→EDT):</p>
+            <pre><code>import { describe, it, expect } from "vitest";
+import { freeSlotStarts } from "../src/availability";
+
+const base = {
+  timezone: "America/New_York",
+  windowStart: "09:00", windowEnd: "11:00",
+  gridMinutes: 30, serviceCells: 1,
+  occupied: new Set&lt;string&gt;(),
+};
+
+describe("freeSlotStarts", () =&gt; {
+  it("maps local working hours to correct UTC before DST (EST, -5)", () =&gt; {
+    const slots = freeSlotStarts({ ...base, localDate: "2026-03-07" });
+    expect(slots[0]).toBe("2026-03-07T14:00:00.000Z"); // 09:00 EST
+  });
+
+  it("maps local working hours to correct UTC after DST (EDT, -4)", () =&gt; {
+    const slots = freeSlotStarts({ ...base, localDate: "2026-03-09" });
+    expect(slots[0]).toBe("2026-03-09T13:00:00.000Z"); // 09:00 EDT
+  });
+
+  it("excludes a slot whose cell is occupied", () =&gt; {
+    const occupied = new Set(["2026-03-09T13:00:00.000Z"]);
+    const slots = freeSlotStarts({ ...base, localDate: "2026-03-09", occupied });
+    expect(slots).not.toContain("2026-03-09T13:00:00.000Z");
+    expect(slots).toContain("2026-03-09T13:30:00.000Z");
+  });
+
+  it("requires ALL cells of a multi-cell service to be free", () =&gt; {
+    const occupied = new Set(["2026-03-09T13:30:00.000Z"]);
+    const slots = freeSlotStarts({
+      ...base, localDate: "2026-03-09", serviceCells: 2, occupied,
+    });
+    // 13:00 needs 13:00+13:30; 13:30 is taken -&gt; 13:00 excluded
+    expect(slots).not.toContain("2026-03-09T13:00:00.000Z");
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run it to confirm it fails</span>
+            <p>Run: <code>pnpm --filter @smb/core-domain test</code> — Expected: FAIL (<code>freeSlotStarts</code> not found).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Implement availability.ts</span>
+            <p>Replace the placeholder <code>packages/core-domain/src/availability.ts</code>. Normalize every instant through <code>Date(ms).toISOString()</code> so cell strings match exactly what the grid + DB store:</p>
+            <pre><code>import { DateTime } from "luxon";
+
+export interface AvailabilityQuery {
+  timezone: string;        // IANA
+  localDate: string;       // "YYYY-MM-DD" in resource-local time
+  windowStart: string;     // "HH:mm" local
+  windowEnd: string;       // "HH:mm" local
+  gridMinutes: number;
+  serviceCells: number;    // from requiredCells()
+  occupied: Set&lt;string&gt;;   // UTC cell-start ISO strings already taken
+}
+
+function toUtcIso(dt: DateTime): string {
+  return new Date(dt.toMillis()).toISOString();
+}
+
+/** Candidate UTC slot starts where all serviceCells fit in the window and are free. */
+export function freeSlotStarts(q: AvailabilityQuery): string[] {
+  const zoneOpts = { zone: q.timezone };
+  const dayStart = DateTime.fromISO(`${q.localDate}T${q.windowStart}`, zoneOpts);
+  const dayEnd = DateTime.fromISO(`${q.localDate}T${q.windowEnd}`, zoneOpts);
+  if (!dayStart.isValid || !dayEnd.isValid) {
+    throw new Error(`Invalid date/zone: ${q.localDate} ${q.timezone}`);
+  }
+  const spanMin = q.serviceCells * q.gridMinutes;
+  const out: string[] = [];
+  for (
+    let t = dayStart;
+    t.plus({ minutes: spanMin }) &lt;= dayEnd;
+    t = t.plus({ minutes: q.gridMinutes })
+  ) {
+    const cells: string[] = [];
+    for (let i = 0; i &lt; q.serviceCells; i++) {
+      cells.push(toUtcIso(t.plus({ minutes: i * q.gridMinutes })));
+    }
+    if (cells.every((c) =&gt; !q.occupied.has(c))) out.push(cells[0]!);
+  }
+  return out;
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run the tests and confirm green</span>
+            <p>Run: <code>pnpm --filter @smb/core-domain test</code> — Expected: PASS (all 6 tests across grid + availability).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add packages/core-domain
+git commit -m "feat(core-domain): timezone-correct availability with DST coverage"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 5 ===================== -->
+  <article class="task" id="t5">
+    <div class="task-num">05</div>
+    <div class="task-body">
+      <h3>db: schema, migration, ensureSchema (real D1 in tests)</h3>
+      <ul class="files">
+        <li><b>Create</b><code>packages/db/package.json</code>, <code>tsconfig.json</code></li>
+        <li><b>Create</b><code>packages/db/src/schema.ts</code> (Kysely <code>Database</code> interface)</li>
+        <li><b>Create</b><code>packages/db/src/migrations.ts</code> (migration <code>0001</code>)</li>
+        <li><b>Create</b><code>packages/db/src/ensureSchema.ts</code> (guard + Migrator + race recovery)</li>
+        <li><b>Create</b><code>packages/db/vitest.config.ts</code> (workers pool, real D1)</li>
+        <li><b>Test</b><code>packages/db/test/schema.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the package + deps</span>
+            <p>File <code>packages/db/package.json</code>:</p>
+            <pre><code>{
+  "name": "@smb/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "kysely": "^0.27.0", "kysely-d1": "^0.3.0" }
+}</code></pre>
+            <p>Run: <code>pnpm install</code>. File <code>packages/db/tsconfig.json</code>:</p>
+            <pre><code>{ "extends": "../../tsconfig.base.json", "include": ["src", "test"],
+  "compilerOptions": { "types": ["@cloudflare/vitest-pool-workers"] } }</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Define the Kysely Database interface</span>
+            <p>File <code>packages/db/src/schema.ts</code>:</p>
+            <pre><code>export interface SchedBookingTable {
+  id: string; tenant_id: string; resource_id: string; service_id: string;
+  customer_ref: string; start_utc: string; end_utc: string;
+  status: string; expires_at: string | null; idem_key: string; created_via: string;
+}
+export interface SchedCellTable {
+  booking_id: string; tenant_id: string; resource_id: string;
+  cell_start: string; status: string;
+}
+export interface Database {
+  sched_booking: SchedBookingTable;
+  sched_cell: SchedCellTable;
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the migration (partial unique index via raw sql)</span>
+            <p>File <code>packages/db/src/migrations.ts</code>. Mirrors EmDash's pattern: schema builder for tables, raw <code>sql</code> for the partial index (<code>reference/emdash/.../031_bylines.ts</code>):</p>
+            <pre><code>import { type Kysely, type Migration, sql } from "kysely";
+
+const m0001_scheduling: Migration = {
+  async up(db: Kysely&lt;unknown&gt;) {
+    await db.schema.createTable("sched_booking").ifNotExists()
+      .addColumn("id", "text", (c) =&gt; c.primaryKey())
+      .addColumn("tenant_id", "text", (c) =&gt; c.notNull())
+      .addColumn("resource_id", "text", (c) =&gt; c.notNull())
+      .addColumn("service_id", "text", (c) =&gt; c.notNull())
+      .addColumn("customer_ref", "text", (c) =&gt; c.notNull())
+      .addColumn("start_utc", "text", (c) =&gt; c.notNull())
+      .addColumn("end_utc", "text", (c) =&gt; c.notNull())
+      .addColumn("status", "text", (c) =&gt; c.notNull())
+      .addColumn("expires_at", "text")
+      .addColumn("idem_key", "text", (c) =&gt; c.notNull())
+      .addColumn("created_via", "text", (c) =&gt; c.notNull())
+      .execute();
+
+    await db.schema.createTable("sched_cell").ifNotExists()
+      .addColumn("booking_id", "text", (c) =&gt; c.notNull())
+      .addColumn("tenant_id", "text", (c) =&gt; c.notNull())
+      .addColumn("resource_id", "text", (c) =&gt; c.notNull())
+      .addColumn("cell_start", "text", (c) =&gt; c.notNull())
+      .addColumn("status", "text", (c) =&gt; c.notNull())
+      .execute();
+
+    // The no-double-book invariant: one active booking per (resource, cell).
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS sched_one_active_per_cell
+      ON sched_cell (resource_id, cell_start)
+      WHERE status IN ('held','pending_payment','confirmed')`.execute(db);
+
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS sched_idem
+      ON sched_booking (idem_key)`.execute(db);
+
+    await sql`CREATE INDEX IF NOT EXISTS sched_booking_expiry
+      ON sched_booking (status, expires_at)`.execute(db);
+
+    await sql`CREATE INDEX IF NOT EXISTS sched_cell_booking
+      ON sched_cell (booking_id)`.execute(db);
+  },
+};
+
+export const SMB_MIGRATIONS: Record&lt;string, Migration&gt; = {
+  "0001_scheduling": m0001_scheduling,
+};</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Implement makeDb + ensureSchema (lazy guard + race recovery)</span>
+            <p>File <code>packages/db/src/ensureSchema.ts</code>. The <code>globalThis</code> Symbol survives Vite module duplication; race recovery mirrors <code>reference/emdash/.../migrations/runner.ts:257-321</code>:</p>
+            <pre><code>import { Kysely, Migrator, type MigrationProvider } from "kysely";
+import { D1Dialect } from "kysely-d1";
+import type { Database } from "./schema";
+import { SMB_MIGRATIONS } from "./migrations";
+
+const READY = Symbol.for("smb:schema-ready");
+const MIGRATION_COUNT = Object.keys(SMB_MIGRATIONS).length;
+const RACE_RE = /UNIQUE constraint failed: _smb_migrations/i;
+
+export function makeDb(d1: D1Database): Kysely&lt;Database&gt; {
+  return new Kysely&lt;Database&gt;({ dialect: new D1Dialect({ database: d1 }) });
+}
+
+class SmbProvider implements MigrationProvider {
+  async getMigrations() { return SMB_MIGRATIONS; }
+}
+
+async function appliedCount(db: Kysely&lt;Database&gt;): Promise&lt;number | null&gt; {
+  try {
+    const r = await db.executeQuery(
+      // raw count of our migration table; null if it doesn't exist yet
+      { sql: "SELECT COUNT(*) AS n FROM _smb_migrations", parameters: [],
+        query: { kind: "RawNode" } as never },
+    );
+    const row = r.rows[0] as { n: number } | undefined;
+    return row ? Number(row.n) : 0;
+  } catch { return null; }
+}
+
+/** Idempotent, at-most-once-per-isolate. Safe to call on every entry point. */
+export async function ensureSchema(d1: D1Database): Promise&lt;void&gt; {
+  if ((globalThis as Record&lt;symbol, unknown&gt;)[READY]) return;
+  const db = makeDb(d1);
+  const migrator = new Migrator({
+    db, provider: new SmbProvider(),
+    migrationTableName: "_smb_migrations",
+    migrationLockTableName: "_smb_migrations_lock",
+  });
+  const { error } = await migrator.migrateToLatest();
+  if (error) {
+    const msg = String((error as { message?: string })?.message ?? error);
+    if (RACE_RE.test(msg)) {
+      // Another isolate is applying the same migration — wait + verify.
+      const deadline = Date.now() + 10_000;
+      while (Date.now() &lt; deadline) {
+        const n = await appliedCount(db);
+        if (n !== null &amp;&amp; n &gt;= MIGRATION_COUNT) break;
+        await new Promise((r) =&gt; setTimeout(r, 100));
+      }
+    } else {
+      throw error;
+    }
+  }
+  (globalThis as Record&lt;symbol, unknown&gt;)[READY] = true;
+}</code></pre>
+            <p>File <code>packages/db/src/index.ts</code>:</p>
+            <pre><code>export * from "./schema";
+export * from "./migrations";
+export * from "./ensureSchema";</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Configure Vitest with the workers pool (real miniflare D1)</span>
+            <p>A plain SQLite mock cannot test <code>batch()</code> atomicity faithfully, so D1-touching packages run in workerd. File <code>packages/db/vitest.config.ts</code>:</p>
+            <pre><code>import { defineWorkersConfig } from "@cloudflare/vitest-pool-workers/config";
+
+export default defineWorkersConfig({
+  test: {
+    poolOptions: {
+      workers: {
+        miniflare: { d1Databases: ["DB"] },
+      },
+    },
+  },
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the failing schema test</span>
+            <p>File <code>packages/db/test/schema.test.ts</code>. Proves the partial unique index actually rejects a second active row for the same cell — the bedrock of the whole engine:</p>
+            <pre><code>import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:test";
+import { ensureSchema } from "../src/ensureSchema";
+
+beforeAll(async () =&gt; { await ensureSchema(env.DB); });
+
+describe("0001 schema + partial unique index", () =&gt; {
+  it("creates the booking + cell tables", async () =&gt; {
+    const r = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sched_booking','sched_cell')"
+    ).all();
+    expect(r.results).toHaveLength(2);
+  });
+
+  it("rejects a second ACTIVE row for the same (resource, cell)", async () =&gt; {
+    const ins = (bookingId: string, status: string) =&gt; env.DB
+      .prepare("INSERT INTO sched_cell (booking_id,tenant_id,resource_id,cell_start,status) VALUES (?,?,?,?,?)")
+      .bind(bookingId, "t1", "r1", "2026-03-09T13:00:00.000Z", status);
+
+    await ins("b1", "held").run();
+    await expect(ins("b2", "confirmed").run()).rejects.toThrow(/UNIQUE constraint failed/);
+  });
+
+  it("allows re-booking a cell once the prior row is cancelled (partial index)", async () =&gt; {
+    await env.DB.prepare("INSERT INTO sched_cell VALUES (?,?,?,?,?)")
+      .bind("b3","t1","r2","2026-03-09T15:00:00.000Z","cancelled").run();
+    // a fresh active booking on the same cell must succeed
+    await env.DB.prepare("INSERT INTO sched_cell VALUES (?,?,?,?,?)")
+      .bind("b4","t1","r2","2026-03-09T15:00:00.000Z","held").run();
+    const r = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM sched_cell WHERE resource_id='r2' AND cell_start='2026-03-09T15:00:00.000Z'"
+    ).first&lt;{ n: number }&gt;();
+    expect(r?.n).toBe(2);
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run the tests (fail → implement already done → pass)</span>
+            <p>Run: <code>pnpm --filter @smb/db test</code></p>
+            <p>Expected: PASS. If <code>appliedCount</code>'s raw query shape errors under your Kysely version, replace its body with <code>sql&#96;SELECT COUNT(*) AS n FROM _smb_migrations&#96;.execute(db)</code> and read <code>result.rows[0]</code>. Re-run.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add packages/db
+git commit -m "feat(db): scheduling schema, migration 0001, ensureSchema guard"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <p class="phase-divider">Phase 1 · Scheduling correctness core (tasks 6–10)</p>
+
+  <!-- ===================== TASK 6 ===================== -->
+  <article class="task" id="t6">
+    <div class="task-num">06</div>
+    <div class="task-body">
+      <h3>reserve(): atomic batch insert + concurrency proof</h3>
+      <ul class="files">
+        <li><b>Create</b><code>plugins/scheduling/package.json</code>, <code>tsconfig.json</code>, <code>vitest.config.ts</code></li>
+        <li><b>Create</b><code>plugins/scheduling/src/errors.ts</code></li>
+        <li><b>Create</b><code>plugins/scheduling/src/reserve.ts</code></li>
+        <li><b>Test</b><code>plugins/scheduling/test/reserve.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the plugin package</span>
+            <p>File <code>plugins/scheduling/package.json</code>:</p>
+            <pre><code>{
+  "name": "@smb/scheduling",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@smb/core-domain": "workspace:*",
+    "@smb/db": "workspace:*"
+  }
+}</code></pre>
+            <p>Run <code>pnpm install</code>. Copy <code>packages/db/vitest.config.ts</code> to <code>plugins/scheduling/vitest.config.ts</code> verbatim (same workers pool + <code>DB</code>), and create <code>plugins/scheduling/tsconfig.json</code> identical to <code>packages/db/tsconfig.json</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Define typed errors</span>
+            <p>File <code>plugins/scheduling/src/errors.ts</code>:</p>
+            <pre><code>export class SlotTakenError extends Error {
+  constructor() { super("SLOT_TAKEN"); this.name = "SlotTakenError"; }
+}
+export class DuplicateIdemError extends Error {
+  constructor(public existingId: string) {
+    super("DUPLICATE_IDEM"); this.name = "DuplicateIdemError";
+  }
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the failing concurrency test (the crown jewel)</span>
+            <p>File <code>plugins/scheduling/test/reserve.test.ts</code>. Fire N concurrent reserves for the SAME cell; exactly one must win:</p>
+            <pre><code>import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:test";
+import { ensureSchema } from "@smb/db";
+import { reserve } from "../src/reserve";
+import { SlotTakenError } from "../src/errors";
+
+beforeAll(async () =&gt; { await ensureSchema(env.DB); });
+
+function input(bookingId: string, idem: string) {
+  return {
+    bookingId, tenantId: "t1", resourceId: "rc", serviceId: "s1",
+    customerRef: "cust1", startUtc: "2026-03-09T13:00:00.000Z",
+    endUtc: "2026-03-09T13:30:00.000Z",
+    cellStarts: ["2026-03-09T13:00:00.000Z", "2026-03-09T13:15:00.000Z"],
+    idemKey: idem, createdVia: "web" as const,
+    status: "held" as const, expiresAtIso: "2026-03-09T13:10:00.000Z",
+  };
+}
+
+describe("reserve()", () =&gt; {
+  it("only ONE of 5 concurrent reserves for the same cell wins", async () =&gt; {
+    const attempts = Array.from({ length: 5 }, (_, i) =&gt;
+      reserve(env.DB, input(`b${i}`, `idem-${i}`)));
+    const results = await Promise.allSettled(attempts);
+    const ok = results.filter((r) =&gt; r.status === "fulfilled");
+    const taken = results.filter(
+      (r) =&gt; r.status === "rejected" &amp;&amp; r.reason instanceof SlotTakenError);
+    expect(ok).toHaveLength(1);
+    expect(taken).toHaveLength(4);
+  });
+
+  it("writes one header + all cell rows on success", async () =&gt; {
+    await reserve(env.DB, input("bx", "idem-x"));
+    const cells = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM sched_cell WHERE booking_id='bx'"
+    ).first&lt;{ n: number }&gt;();
+    expect(cells?.n).toBe(2);
+  });
+
+  it("rolls back the header if any cell collides (all-or-nothing)", async () =&gt; {
+    // occupy one of two cells first
+    await reserve(env.DB, {
+      ...input("occ", "idem-occ"),
+      cellStarts: ["2026-03-09T20:15:00.000Z"],
+    });
+    await expect(reserve(env.DB, {
+      ...input("clash", "idem-clash"),
+      cellStarts: ["2026-03-09T20:00:00.000Z", "2026-03-09T20:15:00.000Z"],
+    })).rejects.toBeInstanceOf(SlotTakenError);
+    const hdr = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM sched_booking WHERE id='clash'"
+    ).first&lt;{ n: number }&gt;();
+    expect(hdr?.n).toBe(0); // header rolled back with the batch
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run it to confirm it fails</span>
+            <p>Run: <code>pnpm --filter @smb/scheduling test</code> — Expected: FAIL (<code>reserve</code> not found).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Implement reserve() with env.DB.batch()</span>
+            <p>File <code>plugins/scheduling/src/reserve.ts</code>. <strong>Must</strong> use <code>D1Database.batch()</code> — never a Kysely transaction (it silently degrades to non-atomic on D1):</p>
+            <pre><code>import type { CreatedVia } from "@smb/core-domain";
+import { SlotTakenError, DuplicateIdemError } from "./errors";
+
+export interface ReserveInput {
+  bookingId: string; tenantId: string; resourceId: string; serviceId: string;
+  customerRef: string; startUtc: string; endUtc: string;
+  cellStarts: string[];
+  idemKey: string; createdVia: CreatedVia;
+  status: "held" | "confirmed";
+  expiresAtIso: string | null;
+}
+
+export async function reserve(
+  d1: D1Database, i: ReserveInput,
+): Promise&lt;{ id: string }&gt; {
+  const header = d1.prepare(
+    `INSERT INTO sched_booking
+      (id,tenant_id,resource_id,service_id,customer_ref,start_utc,end_utc,status,expires_at,idem_key,created_via)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+  ).bind(
+    i.bookingId, i.tenantId, i.resourceId, i.serviceId, i.customerRef,
+    i.startUtc, i.endUtc, i.status, i.expiresAtIso, i.idemKey, i.createdVia,
+  );
+  const cells = i.cellStarts.map((cell) =&gt; d1.prepare(
+    `INSERT INTO sched_cell (booking_id,tenant_id,resource_id,cell_start,status)
+      VALUES (?,?,?,?,?)`
+  ).bind(i.bookingId, i.tenantId, i.resourceId, cell, i.status));
+
+  try {
+    await d1.batch([header, ...cells]); // single all-or-nothing transaction
+    return { id: i.bookingId };
+  } catch (e) {
+    const msg = String((e as { message?: string })?.message ?? e);
+    if (/UNIQUE constraint failed/i.test(msg)) {
+      if (/idem_key/i.test(msg)) {
+        const row = await d1.prepare(
+          "SELECT id FROM sched_booking WHERE idem_key=?"
+        ).bind(i.idemKey).first&lt;{ id: string }&gt;();
+        throw new DuplicateIdemError(row?.id ?? i.bookingId);
+      }
+      throw new SlotTakenError();
+    }
+    throw e;
+  }
+}</code></pre>
+            <p>Create <code>plugins/scheduling/src/index.ts</code> with <code>export * from "./reserve"; export * from "./errors";</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run the tests and confirm green</span>
+            <p>Run: <code>pnpm --filter @smb/scheduling test</code> — Expected: PASS (exactly-one-wins, full write, header rollback).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add plugins/scheduling
+git commit -m "feat(scheduling): atomic batch reserve with no-double-book proof"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 7 ===================== -->
+  <article class="task" id="t7">
+    <div class="task-num">07</div>
+    <div class="task-body">
+      <h3>hold / confirm / cancel + idempotent replay</h3>
+      <ul class="files">
+        <li><b>Create</b><code>plugins/scheduling/src/booking.ts</code> (hold, confirm, cancel, getBooking)</li>
+        <li><b>Test</b><code>plugins/scheduling/test/booking.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the failing lifecycle test</span>
+            <p>File <code>plugins/scheduling/test/booking.test.ts</code>:</p>
+            <pre><code>import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:test";
+import { ensureSchema } from "@smb/db";
+import { hold, confirmBooking, cancelBooking, getBooking } from "../src/booking";
+
+beforeAll(async () =&gt; { await ensureSchema(env.DB); });
+
+const baseHold = {
+  tenantId: "t1", resourceId: "rh", serviceId: "s1", customerRef: "c1",
+  startUtc: "2026-04-01T13:00:00.000Z", endUtc: "2026-04-01T13:30:00.000Z",
+  cellStarts: ["2026-04-01T13:00:00.000Z"],
+  createdVia: "voice" as const, nowMs: Date.parse("2026-04-01T12:00:00.000Z"),
+  holdTtlSeconds: 600,
+};
+
+describe("booking lifecycle", () =&gt; {
+  it("hold -&gt; confirm transitions header + cells to confirmed", async () =&gt; {
+    const { id } = await hold(env.DB, { ...baseHold, idemKey: "k1" });
+    await confirmBooking(env.DB, id);
+    const b = await getBooking(env.DB, id);
+    expect(b?.status).toBe("confirmed");
+    const c = await env.DB.prepare(
+      "SELECT status FROM sched_cell WHERE booking_id=?"
+    ).bind(id).first&lt;{ status: string }&gt;();
+    expect(c?.status).toBe("confirmed");
+  });
+
+  it("a replayed hold with the same idemKey returns the original id", async () =&gt; {
+    const a = await hold(env.DB, { ...baseHold, customerRef: "c2",
+      cellStarts: ["2026-04-01T14:00:00.000Z"], idemKey: "k2" });
+    const b = await hold(env.DB, { ...baseHold, customerRef: "c2",
+      cellStarts: ["2026-04-01T14:00:00.000Z"], idemKey: "k2" });
+    expect(b.id).toBe(a.id); // idempotent, not a double-book
+  });
+
+  it("cancel frees the cell for a new active booking", async () =&gt; {
+    const { id } = await hold(env.DB, { ...baseHold,
+      cellStarts: ["2026-04-01T15:00:00.000Z"], idemKey: "k3" });
+    await cancelBooking(env.DB, id);
+    const again = await hold(env.DB, { ...baseHold,
+      cellStarts: ["2026-04-01T15:00:00.000Z"], idemKey: "k4" });
+    expect(again.id).toBeDefined();
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run it to confirm it fails</span>
+            <p>Run: <code>pnpm --filter @smb/scheduling test booking</code> — Expected: FAIL (functions not found).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Implement booking.ts</span>
+            <p>File <code>plugins/scheduling/src/booking.ts</code>. <code>hold</code> wraps <code>reserve</code> and turns an idem-replay into a return of the original; status changes use <code>batch()</code> to keep header + cells consistent:</p>
+            <pre><code>import type { CreatedVia, AppointmentStatus } from "@smb/core-domain";
+import { reserve } from "./reserve";
+import { DuplicateIdemError } from "./errors";
+
+export interface HoldInput {
+  tenantId: string; resourceId: string; serviceId: string; customerRef: string;
+  startUtc: string; endUtc: string; cellStarts: string[];
+  createdVia: CreatedVia; idemKey: string;
+  nowMs: number; holdTtlSeconds: number;
+}
+
+function newId(idem: string): string {
+  // deterministic per idemKey so retries map to the same row pre-insert
+  return `bk_${idem}`;
+}
+
+export async function hold(d1: D1Database, i: HoldInput): Promise&lt;{ id: string }&gt; {
+  const expiresAtIso = new Date(i.nowMs + i.holdTtlSeconds * 1000).toISOString();
+  try {
+    return await reserve(d1, {
+      bookingId: newId(i.idemKey), tenantId: i.tenantId, resourceId: i.resourceId,
+      serviceId: i.serviceId, customerRef: i.customerRef,
+      startUtc: i.startUtc, endUtc: i.endUtc, cellStarts: i.cellStarts,
+      idemKey: i.idemKey, createdVia: i.createdVia,
+      status: "held", expiresAtIso,
+    });
+  } catch (e) {
+    if (e instanceof DuplicateIdemError) return { id: e.existingId };
+    throw e;
+  }
+}
+
+async function setStatus(
+  d1: D1Database, bookingId: string, status: AppointmentStatus,
+): Promise&lt;void&gt; {
+  await d1.batch([
+    d1.prepare("UPDATE sched_booking SET status=? WHERE id=?").bind(status, bookingId),
+    d1.prepare("UPDATE sched_cell SET status=? WHERE booking_id=?").bind(status, bookingId),
+  ]);
+}
+
+export const confirmBooking = (d1: D1Database, id: string) =&gt; setStatus(d1, id, "confirmed");
+export const cancelBooking = (d1: D1Database, id: string) =&gt; setStatus(d1, id, "cancelled");
+
+export interface BookingRow {
+  id: string; status: string; start_utc: string; end_utc: string;
+  resource_id: string; customer_ref: string;
+}
+export async function getBooking(
+  d1: D1Database, id: string,
+): Promise&lt;BookingRow | null&gt; {
+  return await d1.prepare(
+    "SELECT id,status,start_utc,end_utc,resource_id,customer_ref FROM sched_booking WHERE id=?"
+  ).bind(id).first&lt;BookingRow&gt;();
+}</code></pre>
+            <p>Add <code>export * from "./booking";</code> to <code>plugins/scheduling/src/index.ts</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run the tests and confirm green</span>
+            <p>Run: <code>pnpm --filter @smb/scheduling test</code> — Expected: PASS (reserve + booking suites).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add plugins/scheduling
+git commit -m "feat(scheduling): hold/confirm/cancel with idempotent replay"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 8 ===================== -->
+  <article class="task" id="t8">
+    <div class="task-num">08</div>
+    <div class="task-body">
+      <h3>sweep: hold expiry (works at zero traffic)</h3>
+      <ul class="files">
+        <li><b>Create</b><code>packages/sweep/package.json</code>, <code>tsconfig.json</code>, <code>vitest.config.ts</code></li>
+        <li><b>Create</b><code>packages/sweep/src/sweep.ts</code></li>
+        <li><b>Test</b><code>packages/sweep/test/sweep.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the package</span>
+            <p>File <code>packages/sweep/package.json</code>:</p>
+            <pre><code>{
+  "name": "@smb/sweep",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@smb/db": "workspace:*" }
+}</code></pre>
+            <p>Run <code>pnpm install</code>; copy the same <code>vitest.config.ts</code> and <code>tsconfig.json</code> (workers pool + <code>DB</code>) as in Task 5.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the failing expiry test</span>
+            <p>File <code>packages/sweep/test/sweep.test.ts</code>. We call <code>runSweep</code> directly — this is exactly what the Cron Trigger does, and it proves expiry happens with no incoming request (the failure mode of EmDash's piggyback scheduler):</p>
+            <pre><code>import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:test";
+import { ensureSchema } from "@smb/db";
+import { runSweep } from "../src/sweep";
+
+beforeAll(async () =&gt; { await ensureSchema(env.DB); });
+
+async function seedHold(id: string, expiresAt: string) {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO sched_booking (id,tenant_id,resource_id,service_id,customer_ref,start_utc,end_utc,status,expires_at,idem_key,created_via) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(id,"t1","rs","s1","c1","2026-05-01T10:00:00.000Z","2026-05-01T10:30:00.000Z","held",expiresAt,`idem-${id}`,"web"),
+    env.DB.prepare("INSERT INTO sched_cell VALUES (?,?,?,?,?)")
+      .bind(id,"t1","rs",`cell-${id}`,"held"),
+  ]);
+}
+
+describe("runSweep", () =&gt; {
+  it("expires holds past expires_at and frees their cells", async () =&gt; {
+    const now = Date.parse("2026-05-01T09:30:00.000Z");
+    await seedHold("expired", "2026-05-01T09:00:00.000Z"); // past
+    await seedHold("fresh", "2026-05-01T10:00:00.000Z");   // future
+
+    const { expired } = await runSweep(env.DB, now);
+    expect(expired).toBe(1);
+
+    const e = await env.DB.prepare("SELECT status FROM sched_booking WHERE id='expired'").first&lt;{status:string}&gt;();
+    const f = await env.DB.prepare("SELECT status FROM sched_booking WHERE id='fresh'").first&lt;{status:string}&gt;();
+    expect(e?.status).toBe("cancelled");
+    expect(f?.status).toBe("held");
+
+    const ec = await env.DB.prepare("SELECT status FROM sched_cell WHERE booking_id='expired'").first&lt;{status:string}&gt;();
+    expect(ec?.status).toBe("cancelled"); // cell freed too
+  });
+
+  it("is a no-op when nothing is expired", async () =&gt; {
+    const { expired } = await runSweep(env.DB, Date.parse("2026-05-01T08:00:00.000Z"));
+    expect(expired).toBe(0);
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run it to confirm it fails</span>
+            <p>Run: <code>pnpm --filter @smb/sweep test</code> — Expected: FAIL (<code>runSweep</code> not found).</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Implement sweep.ts</span>
+            <p>File <code>packages/sweep/src/sweep.ts</code>. Select expired ids first, then a single <code>batch()</code> flips cells + headers together:</p>
+            <pre><code>export interface SweepResult { expired: number }
+
+export async function runSweep(
+  d1: D1Database, nowMs: number = Date.now(),
+): Promise&lt;SweepResult&gt; {
+  const nowIso = new Date(nowMs).toISOString();
+  const due = await d1.prepare(
+    "SELECT id FROM sched_booking WHERE status='held' AND expires_at IS NOT NULL AND expires_at &lt; ?"
+  ).bind(nowIso).all&lt;{ id: string }&gt;();
+
+  const ids = (due.results ?? []).map((r) =&gt; r.id);
+  if (ids.length === 0) return { expired: 0 };
+
+  const placeholders = ids.map(() =&gt; "?").join(",");
+  await d1.batch([
+    d1.prepare(`UPDATE sched_cell SET status='cancelled' WHERE booking_id IN (${placeholders})`).bind(...ids),
+    d1.prepare(`UPDATE sched_booking SET status='cancelled' WHERE id IN (${placeholders})`).bind(...ids),
+  ]);
+  return { expired: ids.length };
+}</code></pre>
+            <p>File <code>packages/sweep/src/index.ts</code>: <code>export * from "./sweep";</code></p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run the tests and confirm green</span>
+            <p>Run: <code>pnpm --filter @smb/sweep test</code> — Expected: PASS.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add packages/sweep
+git commit -m "feat(sweep): minute-level hold expiry, zero-traffic safe"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 9 ===================== -->
+  <article class="task" id="t9">
+    <div class="task-num">09</div>
+    <div class="task-body">
+      <h3>tenant-config + the native scheduling plugin</h3>
+      <ul class="files">
+        <li><b>Create</b><code>packages/tenant-config/</code> (zod <code>ClientConfig</code> + grid-multiple validation)</li>
+        <li><b>Create</b><code>plugins/scheduling/src/plugin.ts</code> (<code>definePlugin</code> + routes)</li>
+        <li><b>Test</b><code>packages/tenant-config/test/config.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create tenant-config with a grid-multiple validator</span>
+            <p>File <code>packages/tenant-config/package.json</code> (name <code>@smb/tenant-config</code>, deps <code>zod ^3.23.0</code>, <code>@smb/core-domain workspace:*</code>; same tsconfig pattern). Then <code>packages/tenant-config/src/index.ts</code>:</p>
+            <pre><code>import { z } from "zod";
+
+export const ReminderSchema = z.object({
+  offsetMinutes: z.number().int().positive(),
+  channel: z.array(z.enum(["email", "whatsapp"])).min(1),
+});
+
+export const SchedulingConfigSchema = z.object({
+  enabled: z.boolean(),
+  gridMinutes: z.union([z.literal(15), z.literal(30)]),
+  holdTtlSeconds: z.number().int().min(60),
+  reminders: z.array(ReminderSchema),
+  noShowGraceMinutes: z.number().int().nonnegative(),
+});
+
+export const ClientConfigSchema = z.object({
+  tenantId: z.string().min(1),
+  displayName: z.string().min(1),
+  locale: z.string().min(2),
+  defaultTimezone: z.string().min(1),
+  cloudflare: z.object({ accountId: z.string(), zoneId: z.string().optional() }),
+  plugins: z.object({ scheduling: SchedulingConfigSchema.optional() }),
+  expectedSecrets: z.array(z.string()),
+});
+
+export type ClientConfig = z.infer&lt;typeof ClientConfigSchema&gt;;
+
+/** durationMinutes + buffers must be whole multiples of the grid (spec §7). */
+export function assertGridMultiples(
+  gridMinutes: number,
+  services: { durationMinutes: number; bufferBeforeMin: number; bufferAfterMin: number }[],
+): void {
+  for (const s of services) {
+    for (const v of [s.durationMinutes, s.bufferBeforeMin, s.bufferAfterMin]) {
+      if (v % gridMinutes !== 0) {
+        throw new Error(`Value ${v} is not a multiple of gridMinutes ${gridMinutes}`);
+      }
+    }
+  }
+}
+
+export function parseClientConfig(input: unknown): ClientConfig {
+  return ClientConfigSchema.parse(input);
+}</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write + run the config test</span>
+            <p>File <code>packages/tenant-config/test/config.test.ts</code> (plain vitest, no workers pool needed — add a minimal <code>vitest.config.ts</code> with no pool options or omit it):</p>
+            <pre><code>import { describe, it, expect } from "vitest";
+import { parseClientConfig, assertGridMultiples } from "../src/index";
+
+const ok = {
+  tenantId: "salon-x", displayName: "Salon X", locale: "es-MX",
+  defaultTimezone: "America/Mexico_City",
+  cloudflare: { accountId: "acc_1" },
+  plugins: { scheduling: { enabled: true, gridMinutes: 15, holdTtlSeconds: 600,
+    reminders: [], noShowGraceMinutes: 0 } },
+  expectedSecrets: ["EMDASH_ENCRYPTION_KEY"],
+};
+
+describe("tenant-config", () =&gt; {
+  it("parses a valid config", () =&gt; {
+    expect(parseClientConfig(ok).tenantId).toBe("salon-x");
+  });
+  it("rejects an invalid grid size", () =&gt; {
+    const bad = { ...ok, plugins: { scheduling: { ...ok.plugins.scheduling, gridMinutes: 20 } } };
+    expect(() =&gt; parseClientConfig(bad)).toThrow();
+  });
+  it("rejects services whose duration is not a grid multiple", () =&gt; {
+    expect(() =&gt; assertGridMultiples(15, [{ durationMinutes: 20, bufferBeforeMin: 0, bufferAfterMin: 0 }])).toThrow();
+    expect(() =&gt; assertGridMultiples(15, [{ durationMinutes: 30, bufferBeforeMin: 15, bufferAfterMin: 0 }])).not.toThrow();
+  });
+});</code></pre>
+            <p>Run: <code>pnpm --filter @smb/tenant-config test</code> — Expected: PASS. Commit: <code>git add packages/tenant-config &amp;&amp; git commit -m "feat(tenant-config): zod ClientConfig + grid-multiple validation"</code></p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Define the native plugin with reservation routes</span>
+            <p>File <code>plugins/scheduling/src/plugin.ts</code>. Native-format <code>definePlugin</code>; every route calls <code>ensureSchema(env.DB)</code> first, then the booking logic. Confirm the <code>definePlugin</code> + route handler signature against <code>reference/emdash/.../plugins/overview.mdx</code> and adjust if it drifted from 0.15.0:</p>
+            <pre><code>import { definePlugin } from "emdash";
+import { env } from "cloudflare:workers";
+import { z } from "zod";
+import { ensureSchema } from "@smb/db";
+import { occupiedCellStarts, requiredCells } from "@smb/core-domain";
+import { hold, confirmBooking, cancelBooking } from "./booking";
+import { SlotTakenError } from "./errors";
+
+const HoldBody = z.object({
+  tenantId: z.string(), resourceId: z.string(), serviceId: z.string(),
+  customerRef: z.string(), startUtc: z.string(),
+  durationMinutes: z.number().int().positive(),
+  bufferBeforeMin: z.number().int().nonnegative().default(0),
+  bufferAfterMin: z.number().int().nonnegative().default(0),
+  gridMinutes: z.number().int().positive(),
+  holdTtlSeconds: z.number().int().min(60),
+  idemKey: z.string(),
+});
+
+export default definePlugin({
+  id: "scheduling",
+  version: "0.1.0",
+  capabilities: [],
+  routes: {
+    hold: {
+      input: HoldBody,
+      handler: async (ctx) =&gt; {
+        const db = (env as Record&lt;string, unknown&gt;).DB as D1Database;
+        await ensureSchema(db);
+        const i = ctx.input;
+        const cells = requiredCells(i.durationMinutes, i.bufferBeforeMin, i.bufferAfterMin, i.gridMinutes);
+        const endUtc = new Date(Date.parse(i.startUtc) + (i.durationMinutes + i.bufferAfterMin) * 60000).toISOString();
+        const cellStarts = occupiedCellStarts(i.startUtc, i.durationMinutes, i.bufferBeforeMin, i.bufferAfterMin, i.gridMinutes);
+        try {
+          const { id } = await hold(db, {
+            tenantId: i.tenantId, resourceId: i.resourceId, serviceId: i.serviceId,
+            customerRef: i.customerRef, startUtc: i.startUtc, endUtc,
+            cellStarts, createdVia: "web", idemKey: i.idemKey,
+            nowMs: Date.now(), holdTtlSeconds: i.holdTtlSeconds,
+          });
+          return { ok: true, id, cells };
+        } catch (e) {
+          if (e instanceof SlotTakenError) return { ok: false, error: "SLOT_TAKEN" };
+          throw e;
+        }
+      },
+    },
+    confirm: {
+      input: z.object({ bookingId: z.string() }),
+      handler: async (ctx) =&gt; {
+        const db = (env as Record&lt;string, unknown&gt;).DB as D1Database;
+        await ensureSchema(db);
+        await confirmBooking(db, ctx.input.bookingId);
+        return { ok: true };
+      },
+    },
+    cancel: {
+      input: z.object({ bookingId: z.string() }),
+      handler: async (ctx) =&gt; {
+        const db = (env as Record&lt;string, unknown&gt;).DB as D1Database;
+        await ensureSchema(db);
+        await cancelBooking(db, ctx.input.bookingId);
+        return { ok: true };
+      },
+    },
+  },
+});</code></pre>
+            <p>Note: <code>Date.now()</code> is fine inside a request handler (it is not available in Workflow scripts, but this is plugin runtime code). Add <code>export { default } from "./plugin";</code> is NOT needed — keep <code>plugin.ts</code> as the plugin entry and reference it from <code>astro.config.mjs</code> in Task 10.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Typecheck the plugin wiring</span>
+            <p>Run: <code>pnpm typecheck</code></p>
+            <p>Expected: passes. If EmDash 0.15.0's <code>definePlugin</code> route handler uses a different ctx/return shape than above, adjust to match the clone (the <code>reserve</code>/<code>hold</code> core stays unchanged — only the EmDash adapter layer moves). Then commit: <code>git add plugins/scheduling &amp;&amp; git commit -m "feat(scheduling): native plugin reservation routes"</code></p>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- ===================== TASK 10 ===================== -->
+  <article class="task" id="t10">
+    <div class="task-num">10</div>
+    <div class="task-body">
+      <h3>Wire it together: worker entry, cron sweep, integration smoke</h3>
+      <ul class="files">
+        <li><b>Modify</b><code>apps/site/astro.config.mjs</code> (register the plugin)</li>
+        <li><b>Create</b><code>apps/site/src/worker.ts</code> (fetch + scheduled)</li>
+        <li><b>Modify</b><code>apps/site/wrangler.jsonc</code> (main entry + cron trigger)</li>
+        <li><b>Test</b><code>apps/site/test/integration.test.ts</code></li>
+      </ul>
+      <ol class="steps">
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Register the native plugin</span>
+            <p>In <code>apps/site/astro.config.mjs</code>, add the dependency <code>"@smb/scheduling": "workspace:*"</code> to <code>apps/site/package.json</code>, run <code>pnpm install</code>, then import and pass the plugin:</p>
+            <pre><code>import schedulingPlugin from "@smb/scheduling/plugin";
+// ...
+emdash({
+  database: d1({ binding: "DB" }),
+  storage: r2({ binding: "MEDIA" }),
+  plugins: [schedulingPlugin],
+}),</code></pre>
+            <p>Add the export subpath to <code>plugins/scheduling/package.json</code>: <code>"exports": { ".": "./src/index.ts", "./plugin": "./src/plugin.ts" }</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Create the custom worker entry (fetch + scheduled sweep)</span>
+            <p>File <code>apps/site/src/worker.ts</code>. For Phase 1 the fetch path is just EmDash's handler; the OAuth/MCP wrap arrives in Phase 7. The <code>scheduled()</code> handler is the cron-trigger backstop that makes hold expiry reliable at zero traffic:</p>
+            <pre><code>import astroHandler from "@astrojs/cloudflare/entrypoints/server";
+import { ensureSchema } from "@smb/db";
+import { runSweep } from "@smb/sweep";
+
+export default {
+  fetch: astroHandler,
+  async scheduled(_controller: ScheduledController, env: { DB: D1Database }, ctx: ExecutionContext) {
+    ctx.waitUntil((async () =&gt; {
+      await ensureSchema(env.DB);
+      await runSweep(env.DB);
+    })());
+  },
+} satisfies ExportedHandler&lt;{ DB: D1Database }&gt;;</code></pre>
+            <p>Add deps to <code>apps/site/package.json</code>: <code>"@smb/db": "workspace:*"</code>, <code>"@smb/sweep": "workspace:*"</code>; run <code>pnpm install</code>.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Point wrangler at the custom entry + add the cron trigger</span>
+            <p>Update <code>apps/site/wrangler.jsonc</code> — add <code>main</code> and a 1-minute <code>triggers.crons</code>:</p>
+            <pre><code>{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "smb-dash-site",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-02-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [{ "binding": "DB", "database_name": "smb-dash-db" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "smb-dash-media" }],
+  "triggers": { "crons": ["* * * * *"] }
+}</code></pre>
+            <p>Note (spec §15 confirm-at-build): Cloudflare's docs are internally inconsistent about Cron Triggers on the free plan. Verify on the real account at first deploy; if unavailable, either enable Workers Paid or fall back to a cheap external 1-minute ping that hits a public sweep route.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Write the end-to-end integration test</span>
+            <p>File <code>apps/site/test/integration.test.ts</code> (workers pool + <code>DB</code>; copy the <code>vitest.config.ts</code> from Task 5). Exercises the real flow across packages: DST-correct availability → hold → confirm, plus a concurrent-confirm race and the cron sweep:</p>
+            <pre><code>import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:test";
+import { ensureSchema } from "@smb/db";
+import { freeSlotStarts, occupiedCellStarts, requiredCells } from "@smb/core-domain";
+import { hold, confirmBooking, getBooking } from "@smb/scheduling";
+import { SlotTakenError } from "@smb/scheduling";
+import { runSweep } from "@smb/sweep";
+
+beforeAll(async () =&gt; { await ensureSchema(env.DB); });
+
+const TZ = "America/New_York";
+
+describe("scheduling integration", () =&gt; {
+  it("books a DST-correct slot end-to-end and confirms it", async () =&gt; {
+    const slot = freeSlotStarts({
+      timezone: TZ, localDate: "2026-03-09", windowStart: "09:00", windowEnd: "10:00",
+      gridMinutes: 30, serviceCells: requiredCells(30, 0, 0, 30), occupied: new Set(),
+    })[0]!;
+    expect(slot).toBe("2026-03-09T13:00:00.000Z"); // 09:00 EDT
+
+    const cellStarts = occupiedCellStarts(slot, 30, 0, 0, 30);
+    const { id } = await hold(env.DB, {
+      tenantId: "t1", resourceId: "ri", serviceId: "s1", customerRef: "c1",
+      startUtc: slot, endUtc: "2026-03-09T13:30:00.000Z", cellStarts,
+      createdVia: "web", idemKey: "int-1",
+      nowMs: Date.parse("2026-03-09T12:00:00.000Z"), holdTtlSeconds: 600,
+    });
+    await confirmBooking(env.DB, id);
+    expect((await getBooking(env.DB, id))?.status).toBe("confirmed");
+  });
+
+  it("rejects a concurrent hold on the just-booked cell", async () =&gt; {
+    const cellStarts = ["2026-03-09T13:00:00.000Z"];
+    await expect(hold(env.DB, {
+      tenantId: "t1", resourceId: "ri", serviceId: "s1", customerRef: "c2",
+      startUtc: "2026-03-09T13:00:00.000Z", endUtc: "2026-03-09T13:30:00.000Z",
+      cellStarts, createdVia: "voice", idemKey: "int-2",
+      nowMs: Date.parse("2026-03-09T12:00:00.000Z"), holdTtlSeconds: 600,
+    })).rejects.toBeInstanceOf(SlotTakenError);
+  });
+
+  it("the cron sweep expires a stale hold with no request traffic", async () =&gt; {
+    const future = "2026-06-01T10:00:00.000Z";
+    await hold(env.DB, {
+      tenantId: "t1", resourceId: "rj", serviceId: "s1", customerRef: "c3",
+      startUtc: future, endUtc: "2026-06-01T10:30:00.000Z",
+      cellStarts: [future], createdVia: "web", idemKey: "int-3",
+      nowMs: Date.parse("2026-06-01T09:00:00.000Z"), holdTtlSeconds: 600,
+    });
+    // 20 min later the hold (TTL 10 min) is stale
+    const { expired } = await runSweep(env.DB, Date.parse("2026-06-01T09:20:00.000Z"));
+    expect(expired).toBeGreaterThanOrEqual(1);
+  });
+});</code></pre>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Run the full suite + typecheck + build</span>
+            <p>Run, in order:</p>
+            <pre><code>pnpm test
+pnpm typecheck
+pnpm --filter ./apps/site build</code></pre>
+            <p>Expected: all package test suites PASS (core-domain, db, scheduling, sweep, tenant-config, apps/site integration); typecheck clean; Astro build succeeds with the plugin compiled in.</p>
+          </div>
+        </li>
+        <li class="step">
+          <span class="check">[ ]</span>
+          <div>
+            <span class="step-title">Commit</span>
+            <pre><code>git add apps/site plugins/scheduling
+git commit -m "feat: wire scheduling plugin + cron sweep into the site worker"</code></pre>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </article>
+
+</div>
+
+<script>
+(function () {
+  const KEY = 'plan:' + location.pathname;
+  const stored = JSON.parse(localStorage.getItem(KEY) || '{}');
+  const tasks = [...document.querySelectorAll('.task')];
+  const steps = [...document.querySelectorAll('.step')];
+  let cursor = 0;
+
+  const toc = document.getElementById('toc');
+  tasks.forEach((task, i) => {
+    const id = task.id || ('t' + (i + 1));
+    task.id = id;
+    const num = task.querySelector('.task-num').textContent.trim();
+    const link = document.createElement('a');
+    link.href = '#' + id;
+    link.textContent = num;
+    link.dataset.target = id;
+    link.addEventListener('click', () => { cursor = i; });
+    toc.appendChild(link);
+  });
+  const tocLinks = [...toc.querySelectorAll('a')];
+
+  function stepId(step) {
+    const taskIdx = tasks.indexOf(step.closest('.task'));
+    const stepIdx = [...step.closest('.task').querySelectorAll('.step')].indexOf(step);
+    return 't' + taskIdx + '-s' + stepIdx;
+  }
+  function applyStep(step, done) {
+    const check = step.querySelector('.check');
+    check.textContent = done ? '[x]' : '[ ]';
+    step.classList.toggle('done', done);
+  }
+  steps.forEach(step => {
+    const id = stepId(step);
+    const fromFile = step.querySelector('.check').textContent.trim() === '[x]';
+    const fromLocal = stored[id] === true;
+    applyStep(step, fromFile || fromLocal);
+    step.querySelector('.check').addEventListener('click', () => {
+      const newDone = !step.classList.contains('done');
+      applyStep(step, newDone);
+      stored[id] = newDone;
+      localStorage.setItem(KEY, JSON.stringify(stored));
+      refresh();
+    });
+  });
+
+  function refresh() {
+    const total = steps.length;
+    const done = steps.filter(s => s.classList.contains('done')).length;
+    document.getElementById('done-count').textContent = done;
+    document.getElementById('total-count').textContent = total;
+    const pct = total === 0 ? 0 : Math.round((done / total) * 100);
+    document.getElementById('pct').textContent = pct + '%';
+    document.getElementById('bar').style.width = pct + '%';
+    tasks.forEach((task, i) => {
+      const taskSteps = [...task.querySelectorAll('.step')];
+      const allDone = taskSteps.length > 0 && taskSteps.every(s => s.classList.contains('done'));
+      task.classList.toggle('complete', allDone);
+      const link = tocLinks[i];
+      if (link) link.classList.toggle('done', allDone);
+    });
+  }
+  refresh();
+
+  const filterBtn = document.getElementById('filter-toggle');
+  filterBtn.addEventListener('click', () => {
+    const on = document.body.classList.toggle('hide-done');
+    filterBtn.classList.toggle('on', on);
+    filterBtn.textContent = on ? 'Show all' : 'Hide done';
+  });
+
+  document.querySelectorAll('pre').forEach(pre => {
+    const btn = document.createElement('button');
+    btn.className = 'copy-btn';
+    btn.type = 'button';
+    btn.textContent = 'copy';
+    pre.appendChild(btn);
+    btn.addEventListener('click', async () => {
+      const code = pre.querySelector('code');
+      const text = code ? code.textContent : pre.textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'copied';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('copied'); }, 1400);
+      } catch {
+        btn.textContent = 'err';
+        setTimeout(() => { btn.textContent = 'copy'; }, 1400);
+      }
+    });
+  });
+
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        const id = e.target.id;
+        tocLinks.forEach(l => l.classList.toggle('active', l.dataset.target === id));
+        cursor = tasks.findIndex(t => t.id === id);
+      }
+    });
+  }, { rootMargin: '-30% 0px -60% 0px', threshold: 0 });
+  tasks.forEach(t => obs.observe(t));
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return;
+    if (e.key === 'j') { e.preventDefault(); cursor = Math.min(cursor + 1, tasks.length - 1); tasks[cursor].scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (e.key === 'k') { e.preventDefault(); cursor = Math.max(cursor - 1, 0); tasks[cursor].scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (e.key === '/') { e.preventDefault(); filterBtn.focus(); }
+    if (e.key === 'Escape') { document.activeElement && document.activeElement.blur(); }
+  });
+})();
+</script>
+</body>
+</html>
