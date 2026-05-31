@@ -78,6 +78,16 @@ importers:
         specifier: ^4.20260305.1
         version: 4.20260305.1
 
+  packages/sweep:
+    dependencies:
+      '@smb/db':
+        specifier: workspace:*
+        version: link:../db
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20260305.1
+        version: 4.20260305.1
+
   plugins/scheduling:
     dependencies:
       '@smb/core-domain':

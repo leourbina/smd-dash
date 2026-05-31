@@ -1,0 +1,34 @@
+import type { D1Database } from "@cloudflare/workers-types/experimental";
+
+export interface SweepResult { expired: number }
+
+/**
+ * Expire holds whose expires_at is in the past, freeing their cells. Returns
+ * the number of bookings expired. Idempotent and safe to call on any cadence
+ * (driven by a Workers Cron Trigger so it runs even at zero request traffic).
+ *
+ * Only status='held' rows are swept — a 'confirmed' (paid/locked-in) booking
+ * is never auto-cancelled even if its expires_at is stale. ISO-8601 UTC strings
+ * in the fixed `.000Z` format sort lexicographically === chronologically, so the
+ * string comparison `expires_at < nowIso` is a correct time comparison.
+ */
+export async function runSweep(
+  d1: D1Database, nowMs: number = Date.now(),
+): Promise<SweepResult> {
+  const nowIso = new Date(nowMs).toISOString();
+  const due = await d1.prepare(
+    "SELECT id FROM sched_booking WHERE status='held' AND expires_at IS NOT NULL AND expires_at < ?"
+  ).bind(nowIso).all();
+
+  const ids = ((due.results ?? []) as { id: string }[]).map((r) => r.id);
+  if (ids.length === 0) return { expired: 0 };
+
+  // SMB sweeps expire a handful at a time, so we don't chunk for SQLite's
+  // bound-parameter limit (~100). Revisit if a tenant ever holds at scale.
+  const placeholders = ids.map(() => "?").join(",");
+  await d1.batch([
+    d1.prepare(`UPDATE sched_cell SET status='cancelled' WHERE booking_id IN (${placeholders})`).bind(...ids),
+    d1.prepare(`UPDATE sched_booking SET status='cancelled' WHERE id IN (${placeholders})`).bind(...ids),
+  ]);
+  return { expired: ids.length };
+}
