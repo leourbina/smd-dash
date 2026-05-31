@@ -8,8 +8,6 @@
     "noImplicitOverride": true,
     "verbatimModuleSyntax": true,
     "esModuleInterop": true,
-    "skipLibCheck": true,
-    "declaration": true,
-    "composite": true
+    "skipLibCheck": true
   }
 }
