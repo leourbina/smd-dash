@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { env } from "cloudflare:test";
 import { ensureSchema } from "@smb/db";
-import { reserve, SlotTakenError } from "../src/index";
+import { reserve, SlotTakenError, DuplicateIdemError } from "../src/index";
 
 let counter = 0;
 function uid(prefix: string): string {
@@ -130,5 +130,52 @@ describe("reserve (atomic batch, no double-book)", () => {
       .bind(bookingId)
       .all();
     expect(headers.results).toHaveLength(0);
+  });
+
+  it("a replayed idemKey rejects with DuplicateIdemError carrying the original id", async () => {
+    const resourceId = uid("res");
+    const cellA = "2026-06-04T09:00:00.000Z";
+    const idemKey = uid("idem");
+    const firstId = uid("bk");
+    await reserve(env.DB, {
+      bookingId: firstId,
+      tenantId: "t1",
+      resourceId,
+      serviceId: "svc1",
+      customerRef: "cust1",
+      startUtc: cellA,
+      endUtc: cellA,
+      cellStarts: [cellA],
+      idemKey,
+      createdVia: "web",
+      status: "held",
+      expiresAtIso: null,
+    });
+
+    // Replay SAME idemKey but DIFFERENT cell, so the idem index (not the cell
+    // index) is what fires — proves the idem branch + that the header insert
+    // (first batch statement) aborts first.
+    const cellB = "2026-06-04T10:00:00.000Z";
+    let caught: unknown;
+    try {
+      await reserve(env.DB, {
+        bookingId: uid("bk"),
+        tenantId: "t1",
+        resourceId,
+        serviceId: "svc1",
+        customerRef: "cust1",
+        startUtc: cellB,
+        endUtc: cellB,
+        cellStarts: [cellB],
+        idemKey,
+        createdVia: "web",
+        status: "held",
+        expiresAtIso: null,
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(DuplicateIdemError);
+    expect((caught as DuplicateIdemError).existingId).toBe(firstId);
   });
 });

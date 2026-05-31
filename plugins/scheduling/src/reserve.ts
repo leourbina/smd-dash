@@ -88,11 +88,13 @@ export async function reserve(
     return { id: i.bookingId };
   } catch (err) {
     const msg = deepErrorMessage(err);
-    const isUnique =
-      /UNIQUE constraint failed/i.test(msg) || /\bunique\b/i.test(msg);
+    const isUnique = /UNIQUE constraint failed/i.test(msg);
     if (!isUnique) throw err;
 
     // Idempotency-key collision: the same idemKey already produced a booking.
+    // SQLite reports the offending column (`sched_booking.idem_key`), so
+    // `idem_key` is the live match here. `sched_idem` is a forward-compat
+    // guard in case a future driver surfaces the index name instead.
     if (/idem_key/i.test(msg) || /sched_idem/i.test(msg)) {
       const existing = await d1
         .prepare("SELECT id FROM sched_booking WHERE idem_key = ?")
