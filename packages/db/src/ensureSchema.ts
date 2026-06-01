@@ -19,11 +19,35 @@
  * rethrow rather than latch a false "ready".
  */
 
-import { Kysely, type Migration, Migrator, type MigrationProvider, sql } from "kysely";
+import {
+	type DatabaseIntrospector,
+	Kysely,
+	type Migration,
+	Migrator,
+	type MigrationProvider,
+	sql,
+} from "kysely";
 import { D1Dialect } from "kysely-d1";
 
+import { D1Introspector } from "./d1-introspector";
 import { SMB_MIGRATIONS } from "./migrations";
 import type { Database } from "./schema";
+
+/**
+ * D1 dialect that swaps in our D1-safe introspector.
+ *
+ * The stock `kysely-d1` `D1Dialect` returns Kysely's default
+ * `SqliteIntrospector`, whose `getTables()` issues a `pragma_table_info`
+ * cross-join that real Cloudflare D1 rejects. `Migrator.migrateToLatest()` calls
+ * `getTables()`, so on a fresh production D1 the first migration would throw
+ * before any `sched_*` table is created. See `./d1-introspector.ts` for the full
+ * rationale (and why this can't be reproduced under miniflare).
+ */
+class SmbD1Dialect extends D1Dialect {
+	override createIntrospector(db: Kysely<any>): DatabaseIntrospector {
+		return new D1Introspector(db);
+	}
+}
 
 /** Per-isolate "schema is ready" flag. `Symbol.for` is shared across module
  * duplication (Vite/workerd can load this module more than once). */
@@ -60,7 +84,7 @@ const RACE_WAIT_MS = 10_000;
 const RACE_POLL_MS = 100;
 
 export function makeDb(d1: D1Database): Kysely<Database> {
-	return new Kysely<Database>({ dialect: new D1Dialect({ database: d1 }) });
+	return new Kysely<Database>({ dialect: new SmbD1Dialect({ database: d1 }) });
 }
 
 class SmbProvider implements MigrationProvider {
