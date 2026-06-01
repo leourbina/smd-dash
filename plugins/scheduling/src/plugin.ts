@@ -36,6 +36,8 @@
  *    storage/kv/content/etc, no raw D1). The raw D1 binding is reached through
  *    the Workers runtime `env` from `"cloudflare:workers"`, the same way
  *    EmDash's own cloudflare package reaches D1 (packages/cloudflare/src/db/d1.ts).
+ *    `env.DB` is typed `D1Database` via the `Cloudflare.Env` interface merge in
+ *    `./env.d.ts`, so no cast is needed.
  */
 import { definePlugin } from "emdash";
 import { env } from "cloudflare:workers";
@@ -63,7 +65,7 @@ const HoldBody = z.object({
 const BookingIdBody = z.object({ bookingId: z.string() });
 
 function db(): D1Database {
-  return (env as Record<string, unknown>).DB as D1Database;
+  return env.DB;
 }
 
 export default definePlugin({
