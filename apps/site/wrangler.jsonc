@@ -7,6 +7,13 @@
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat"],
+	// Tenant id is a deploy-time var, NOT client input (PLATFORM_SPEC.v2 §7/§12).
+	// The scheduling plugin reads it from `env.TENANT_ID`; trusting a
+	// client-supplied tenant id would be a tenant-spoofing vector. One value per
+	// deployment (single-tenant-per-deployment model).
+	"vars": {
+		"TENANT_ID": "default"
+	},
 	// 1-minute cron drives the zero-traffic hold-expiry sweep in worker.ts.
 	"triggers": {
 		"crons": ["* * * * *"]

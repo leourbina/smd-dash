@@ -9,6 +9,11 @@ declare global {
   namespace Cloudflare {
     interface Env {
       DB: D1Database;
+      /**
+       * Tenant id, sourced from a deploy-time wrangler `var` (NOT client input)
+       * per PLATFORM_SPEC.v2 §7/§12. Declared in apps/site/wrangler.jsonc.
+       */
+      TENANT_ID: string;
     }
   }
 }

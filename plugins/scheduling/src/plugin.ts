@@ -39,6 +39,26 @@
  *    `env.DB` is typed `D1Database` via the `Cloudflare.Env` interface merge in
  *    `./env.d.ts`, so no cast is needed.
  *
+ *  Hardening (this revision):
+ *  - INPUT BOUNDS (`HoldBody`): a hostile/buggy `durationMinutes` or grid would
+ *    make `occupiedCellStarts` build a multi-million-element array BEFORE any DB
+ *    call (isolate OOM), and a non-date `startUtc` would reach
+ *    `new Date(NaN).toISOString()` and throw a raw RangeError. The schema now
+ *    caps every numeric field and requires an ISO datetime, and the handler
+ *    additionally rejects any duration+grid combo whose total cell count
+ *    exceeds `MAX_CELLS` (defense-in-depth + keeps the reserve batch under D1's
+ *    ~100-statement / bound-param limit).
+ *  - ERROR WRAPPING: each handler body runs inside `runHandler`, which maps
+ *    known domain outcomes to clean shapes and turns ANY other throw (raw D1
+ *    text, ZodError, RangeError, deploy misconfig) into a generic
+ *    `{ ok:false, error:"INTERNAL" }` — never leaking schema/error text to the
+ *    caller. Unexpected throws are logged via `ctx.log` (the EmDash
+ *    `LogAccess`, always present on the route context per types.ts l.417).
+ *  - TENANT FROM ENV: `tenant_id` is sourced from the Worker env (`TENANT_ID`,
+ *    a deploy-time wrangler var per PLATFORM_SPEC.v2 §7/§12), NOT the client
+ *    request body — trusting a client-supplied tenant id is a tenant-spoofing
+ *    vector once multi-tenant / public intake lands.
+ *
  * This module is the runtime `entrypoint` referenced by the descriptor in
  * `./plugin-descriptor.ts`. EmDash's generated virtual module imports the named
  * `createPlugin` export from here at request time (the only place the
@@ -48,8 +68,8 @@
  * convenience default the embeds plugin also ships.
  */
 import { definePlugin } from "emdash";
-import type { ResolvedPlugin } from "emdash";
-import { env } from "cloudflare:workers";
+import type { ResolvedPlugin, RouteContext } from "emdash";
+import { env as workersEnv } from "cloudflare:workers";
 import { z } from "astro/zod";
 import type { D1Database } from "@cloudflare/workers-types/experimental";
 import { ensureSchema } from "@smb/db";
@@ -57,24 +77,93 @@ import { occupiedCellStarts, requiredCells } from "@smb/core-domain";
 import { hold, confirmBooking, cancelBooking } from "./booking";
 import { SlotTakenError } from "./errors";
 
+/**
+ * Maximum number of grid cells a single hold may occupy. 96 = one full day at a
+ * 15-minute grid (24h / 15min). No legitimate single appointment spans more
+ * than a day, and this keeps the reserve batch (1 header + N cell INSERTs) well
+ * under D1's ~100-statement / bound-parameter ceiling. The schema already caps
+ * `durationMinutes` at 1440 and the grid at 15|30, so the worst individually
+ * in-bounds combo (1440min @ 15min grid + buffers) is exactly what this guards.
+ */
+const MAX_CELLS = 96;
+
+/**
+ * Worker-env shape this plugin reads. `DB` and `TENANT_ID` are declared on the
+ * `Cloudflare.Env` merge in `./env.d.ts`, so `workersEnv` is typed; the alias
+ * keeps the two reads readable.
+ */
+type SchedulingEnv = { DB: D1Database; TENANT_ID: string };
+
+/**
+ * Test seam. Under `@cloudflare/vitest-pool-workers` the `env` exported from
+ * `cloudflare:workers` is `undefined` (the pool injects bindings via
+ * `cloudflare:test`'s `env`, not the runtime `cloudflare:workers` binding —
+ * verified empirically). In production (real workerd, the EmDash host) the
+ * `cloudflare:workers` `env` IS populated — that is exactly how EmDash's own D1
+ * adapter reaches the binding (packages/cloudflare/src/db/d1.ts). So tests
+ * inject the env here; production falls through to the real binding.
+ */
+let testEnv: SchedulingEnv | undefined;
+
+/** @internal test-only: inject the Worker env the handlers should read. */
+export function __setTestEnv(e: SchedulingEnv | undefined): void {
+  testEnv = e;
+}
+
+function resolveEnv(): SchedulingEnv {
+  const e = (testEnv ?? (workersEnv as SchedulingEnv | undefined));
+  if (!e) {
+    // Neither a test env nor the runtime binding is available. This is a
+    // misconfiguration, not a client error; the wrapper turns it into INTERNAL.
+    throw new Error("scheduling: Worker env is unavailable");
+  }
+  return e;
+}
+
 const HoldBody = z.object({
-  tenantId: z.string(),
   resourceId: z.string(),
   serviceId: z.string(),
   customerRef: z.string(),
-  startUtc: z.string(),
-  durationMinutes: z.number().int().positive(),
-  bufferBeforeMin: z.number().int().nonnegative().default(0),
-  bufferAfterMin: z.number().int().nonnegative().default(0),
-  gridMinutes: z.number().int().positive(),
+  // Must be a real ISO datetime (zod v4 via astro/zod). Rejects garbage BEFORE
+  // any Date math, so `new Date(NaN).toISOString()` can never throw downstream.
+  startUtc: z.string().datetime(),
+  // ≤ 24h: a sane per-appointment cap that bounds the cell array up front.
+  durationMinutes: z.number().int().positive().max(1440),
+  bufferBeforeMin: z.number().int().nonnegative().max(1440).default(0),
+  bufferAfterMin: z.number().int().nonnegative().max(1440).default(0),
+  // Only 15 or 30 are valid grids (matches @smb/tenant-config's
+  // SchedulingConfigSchema). A literal union also rules out a 0/negative grid
+  // that would make the cell loop diverge.
+  gridMinutes: z.union([z.literal(15), z.literal(30)]),
   holdTtlSeconds: z.number().int().min(60),
   idemKey: z.string(),
 });
 
 const BookingIdBody = z.object({ bookingId: z.string() });
 
-function db(): D1Database {
-  return env.DB;
+/**
+ * Run a handler body, mapping known domain outcomes to clean response shapes
+ * and collapsing every other throw to a generic INTERNAL — so a raw D1 error
+ * (schema text, `UNIQUE constraint failed: ...`), a ZodError from a bypassed
+ * pre-validation, a RangeError, or a deploy misconfig never leaks to the
+ * caller. Unexpected throws are logged via the EmDash route logger.
+ */
+async function runHandler(
+  ctx: RouteContext,
+  body: () => Promise<unknown>,
+): Promise<unknown> {
+  try {
+    return await body();
+  } catch (e) {
+    if (e instanceof SlotTakenError) return { ok: false, error: "SLOT_TAKEN" };
+    // Unexpected: do NOT surface e.message/D1 text. Log internally, return generic.
+    ctx.log.error("scheduling route handler failed", {
+      route: ctx.plugin?.id,
+      // Class name only — not the message, which can carry SQL/constraint text.
+      kind: e instanceof Error ? e.name : typeof e,
+    });
+    return { ok: false, error: "INTERNAL" };
+  }
 }
 
 export function createPlugin(): ResolvedPlugin {
@@ -85,29 +174,42 @@ export function createPlugin(): ResolvedPlugin {
   routes: {
     hold: {
       input: HoldBody,
-      handler: async (ctx) => {
-        const d1 = db();
-        await ensureSchema(d1);
-        const i = HoldBody.parse(ctx.input);
-        const cells = requiredCells(
-          i.durationMinutes,
-          i.bufferBeforeMin,
-          i.bufferAfterMin,
-          i.gridMinutes,
-        );
-        const endUtc = new Date(
-          Date.parse(i.startUtc) + (i.durationMinutes + i.bufferAfterMin) * 60000,
-        ).toISOString();
-        const cellStarts = occupiedCellStarts(
-          i.startUtc,
-          i.durationMinutes,
-          i.bufferBeforeMin,
-          i.bufferAfterMin,
-          i.gridMinutes,
-        );
-        try {
+      handler: (ctx) =>
+        runHandler(ctx, async () => {
+          const env = resolveEnv();
+          const d1 = env.DB;
+          await ensureSchema(d1);
+          const i = HoldBody.parse(ctx.input);
+          const cells = requiredCells(
+            i.durationMinutes,
+            i.bufferBeforeMin,
+            i.bufferAfterMin,
+            i.gridMinutes,
+          );
+          // Bound the resulting cell count BEFORE building the array / touching
+          // the reserve batch. Catches a duration+grid combo that is each
+          // individually in-bounds but together produces too many cells.
+          if (cells > MAX_CELLS) {
+            return { ok: false, error: "BOOKING_TOO_LARGE" };
+          }
+          const endUtc = new Date(
+            Date.parse(i.startUtc) +
+              (i.durationMinutes + i.bufferAfterMin) * 60000,
+          ).toISOString();
+          const cellStarts = occupiedCellStarts(
+            i.startUtc,
+            i.durationMinutes,
+            i.bufferBeforeMin,
+            i.bufferAfterMin,
+            i.gridMinutes,
+          );
+          // occupiedCellStarts can exceed requiredCells for a non-aligned start
+          // (grid.ts contract); re-check the materialized length to be safe.
+          if (cellStarts.length > MAX_CELLS) {
+            return { ok: false, error: "BOOKING_TOO_LARGE" };
+          }
           const { id } = await hold(d1, {
-            tenantId: i.tenantId,
+            tenantId: env.TENANT_ID,
             resourceId: i.resourceId,
             serviceId: i.serviceId,
             customerRef: i.customerRef,
@@ -120,31 +222,29 @@ export function createPlugin(): ResolvedPlugin {
             holdTtlSeconds: i.holdTtlSeconds,
           });
           return { ok: true, id, cells };
-        } catch (e) {
-          if (e instanceof SlotTakenError) return { ok: false, error: "SLOT_TAKEN" };
-          throw e;
-        }
-      },
+        }),
     },
     confirm: {
       input: BookingIdBody,
-      handler: async (ctx) => {
-        const d1 = db();
-        await ensureSchema(d1);
-        const { bookingId } = BookingIdBody.parse(ctx.input);
-        await confirmBooking(d1, bookingId);
-        return { ok: true };
-      },
+      handler: (ctx) =>
+        runHandler(ctx, async () => {
+          const d1 = resolveEnv().DB;
+          await ensureSchema(d1);
+          const { bookingId } = BookingIdBody.parse(ctx.input);
+          await confirmBooking(d1, bookingId);
+          return { ok: true };
+        }),
     },
     cancel: {
       input: BookingIdBody,
-      handler: async (ctx) => {
-        const d1 = db();
-        await ensureSchema(d1);
-        const { bookingId } = BookingIdBody.parse(ctx.input);
-        await cancelBooking(d1, bookingId);
-        return { ok: true };
-      },
+      handler: (ctx) =>
+        runHandler(ctx, async () => {
+          const d1 = resolveEnv().DB;
+          await ensureSchema(d1);
+          const { bookingId } = BookingIdBody.parse(ctx.input);
+          await cancelBooking(d1, bookingId);
+          return { ok: true };
+        }),
     },
   },
   });
