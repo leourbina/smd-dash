@@ -38,8 +38,17 @@
  *    EmDash's own cloudflare package reaches D1 (packages/cloudflare/src/db/d1.ts).
  *    `env.DB` is typed `D1Database` via the `Cloudflare.Env` interface merge in
  *    `./env.d.ts`, so no cast is needed.
+ *
+ * This module is the runtime `entrypoint` referenced by the descriptor in
+ * `./plugin-descriptor.ts`. EmDash's generated virtual module imports the named
+ * `createPlugin` export from here at request time (the only place the
+ * `cloudflare:workers` import below is allowed to load), mirroring
+ * @emdash-cms/plugin-embeds (embeds/src/index.ts l.151 `export function
+ * createPlugin(): ResolvedPlugin`). `export default createPlugin` is the
+ * convenience default the embeds plugin also ships.
  */
 import { definePlugin } from "emdash";
+import type { ResolvedPlugin } from "emdash";
 import { env } from "cloudflare:workers";
 import { z } from "astro/zod";
 import type { D1Database } from "@cloudflare/workers-types/experimental";
@@ -68,7 +77,8 @@ function db(): D1Database {
   return env.DB;
 }
 
-export default definePlugin({
+export function createPlugin(): ResolvedPlugin {
+  return definePlugin({
   id: "scheduling",
   version: "0.1.0",
   capabilities: [],
@@ -137,4 +147,7 @@ export default definePlugin({
       },
     },
   },
-});
+  });
+}
+
+export default createPlugin;

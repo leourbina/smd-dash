@@ -4,7 +4,11 @@
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
-  "exports": { ".": "./src/index.ts", "./plugin": "./src/plugin.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./plugin": "./src/plugin.ts",
+    "./descriptor": "./src/plugin-descriptor.ts"
+  },
   "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
   "dependencies": {
     "@smb/core-domain": "workspace:*",
