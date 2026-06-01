@@ -29,10 +29,17 @@ export async function runSweep(
 
   // SMB sweeps expire a handful at a time, so we don't chunk for SQLite's
   // bound-parameter limit (~100). Revisit if a tenant ever holds at scale.
+  //
+  // SELECT and UPDATE are separate D1 round-trips, so a booking selected while
+  // 'held' may be confirmed (paid) in the gap before this UPDATE lands. The
+  // `AND status='held'` guard makes the cancel TOCTOU-safe and idempotent: any
+  // row that left 'held' between SELECT and UPDATE is skipped, never cancelled.
   const placeholders = ids.map(() => "?").join(",");
-  await d1.batch([
-    d1.prepare(`UPDATE sched_cell SET status='cancelled' WHERE booking_id IN (${placeholders})`).bind(...ids),
-    d1.prepare(`UPDATE sched_booking SET status='cancelled' WHERE id IN (${placeholders})`).bind(...ids),
+  const [, bookingUpdate] = await d1.batch([
+    d1.prepare(`UPDATE sched_cell SET status='cancelled' WHERE booking_id IN (${placeholders}) AND status='held'`).bind(...ids),
+    d1.prepare(`UPDATE sched_booking SET status='cancelled' WHERE id IN (${placeholders}) AND status='held'`).bind(...ids),
   ]);
-  return { expired: ids.length };
+  // Honest count: bookings ACTUALLY cancelled (header UPDATE's modified rows),
+  // not rows selected — these differ when a hold was confirmed in the gap.
+  return { expired: bookingUpdate?.meta.changes ?? 0 };
 }

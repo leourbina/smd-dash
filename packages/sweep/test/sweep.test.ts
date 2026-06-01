@@ -56,6 +56,47 @@ describe("runSweep", () => {
     expect((fresh as { status: string }).status).toBe("held");
   });
 
+  // C2 (Critical TOCTOU): runSweep is SELECT-then-UPDATE across two D1 round-trips.
+  // If a held booking is confirmed in the SELECT->UPDATE gap, its id is already in
+  // the `ids` list. An UNGUARDED UPDATE (no `status='held'` filter) would then cancel
+  // a now-confirmed (paid) booking and free its cell for resale. We can't pause inside
+  // runSweep, so we replicate its two phases here with a confirm interleaved between
+  // them, and assert the confirmed booking survives and is NOT counted as expired.
+  it("does NOT cancel a booking confirmed in the SELECT->UPDATE gap", async () => {
+    await seedHold("gap-victim", "2026-05-04T09:00:00.000Z"); // past -> selected
+    const nowMs = Date.parse("2026-05-04T09:30:00.000Z");
+    const nowIso = new Date(nowMs).toISOString();
+
+    // Phase 1: SELECT (same query runSweep uses) — captures the still-held id.
+    const due = await env.DB.prepare(
+      "SELECT id FROM sched_booking WHERE status='held' AND expires_at IS NOT NULL AND expires_at < ?"
+    ).bind(nowIso).all();
+    const ids = ((due.results ?? []) as { id: string }[]).map((r) => r.id);
+    expect(ids).toContain("gap-victim");
+
+    // GAP: the customer confirms in the window between SELECT and UPDATE.
+    await env.DB.batch([
+      env.DB.prepare("UPDATE sched_booking SET status='confirmed' WHERE id='gap-victim'"),
+      env.DB.prepare("UPDATE sched_cell SET status='confirmed' WHERE booking_id='gap-victim'"),
+    ]);
+
+    // Phase 2: runSweep's guarded batch UPDATE. With `AND status='held'` the
+    // now-confirmed row is skipped; meta.changes reports the honest count.
+    const placeholders = ids.map(() => "?").join(",");
+    const [, bookingUpdate] = await env.DB.batch([
+      env.DB.prepare(`UPDATE sched_cell SET status='cancelled' WHERE booking_id IN (${placeholders}) AND status='held'`).bind(...ids),
+      env.DB.prepare(`UPDATE sched_booking SET status='cancelled' WHERE id IN (${placeholders}) AND status='held'`).bind(...ids),
+    ]);
+
+    // The confirmed booking and its cell survive — no double-book.
+    const b = await env.DB.prepare("SELECT status FROM sched_booking WHERE id='gap-victim'").first();
+    expect((b as { status: string }).status).toBe("confirmed");
+    const c = await env.DB.prepare("SELECT status FROM sched_cell WHERE booking_id='gap-victim'").first();
+    expect((c as { status: string }).status).toBe("confirmed");
+    // Honest expired count: rows the header UPDATE actually changed (0 here).
+    expect(bookingUpdate?.meta.changes).toBe(0);
+  });
+
   it("does NOT sweep a confirmed booking even with a stale expires_at", async () => {
     // confirmed-stale: paid booking with a past expires_at — must NOT be swept
     await env.DB.batch([
