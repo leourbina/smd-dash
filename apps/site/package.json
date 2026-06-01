@@ -9,12 +9,17 @@
     "preview": "wrangler dev",
     "deploy": "astro build && wrangler deploy",
     "typecheck": "astro check",
+    "test": "vitest run",
     "astro": "astro"
   },
   "dependencies": {
     "@astrojs/cloudflare": "13.6.0",
     "@astrojs/react": "5.0.6",
     "@emdash-cms/cloudflare": "0.15.0",
+    "@smb/core-domain": "workspace:*",
+    "@smb/db": "workspace:*",
+    "@smb/scheduling": "workspace:*",
+    "@smb/sweep": "workspace:*",
     "astro": "6.4.2",
     "emdash": "0.15.0",
     "react": "19.2.4",

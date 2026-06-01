@@ -32,6 +32,18 @@ importers:
       '@emdash-cms/cloudflare':
         specifier: 0.15.0
         version: 0.15.0(dff5ad2e5db2dcac00f16cba2ce6b834)
+      '@smb/core-domain':
+        specifier: workspace:*
+        version: link:../../packages/core-domain
+      '@smb/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@smb/scheduling':
+        specifier: workspace:*
+        version: link:../../plugins/scheduling
+      '@smb/sweep':
+        specifier: workspace:*
+        version: link:../../packages/sweep
       astro:
         specifier: 6.4.2
         version: 6.4.2(@types/node@25.9.1)(rollup@4.60.4)(yaml@2.9.0)

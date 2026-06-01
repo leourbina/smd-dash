@@ -3,6 +3,11 @@ import react from "@astrojs/react";
 import { d1, r2 } from "@emdash-cms/cloudflare";
 import { defineConfig } from "astro/config";
 import emdash from "emdash/astro";
+// Build-time descriptor only — importing from "@smb/scheduling/descriptor"
+// (not the "/plugin" runtime entrypoint) keeps `cloudflare:workers` out of the
+// Node/Vite config load. EmDash imports the descriptor's `entrypoint`
+// (@smb/scheduling/plugin -> createPlugin) at request time.
+import { schedulingPlugin } from "@smb/scheduling/descriptor";
 
 export default defineConfig({
 	output: "server",
@@ -13,7 +18,7 @@ export default defineConfig({
 		emdash({
 			database: d1({ binding: "DB" }),
 			storage: r2({ binding: "MEDIA" }),
-			// native scheduling plugin is added in a later task
+			plugins: [schedulingPlugin()],
 		}),
 	],
 });

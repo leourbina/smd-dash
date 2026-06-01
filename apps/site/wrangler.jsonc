@@ -1,8 +1,16 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "smb-dash-site",
+	// Custom Worker entry: EmDash's Astro fetch handler + a scheduled() sweep.
+	// Mirrors reference/emdash/demos/cloudflare/wrangler.jsonc (top-level `main`
+	// kept alongside the `cloudflare()` adapter in astro.config.mjs).
+	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat"],
+	// 1-minute cron drives the zero-traffic hold-expiry sweep in worker.ts.
+	"triggers": {
+		"crons": ["* * * * *"]
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",
