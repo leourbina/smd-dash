@@ -11,6 +11,10 @@ export interface SweepResult { expired: number }
  * is never auto-cancelled even if its expires_at is stale. ISO-8601 UTC strings
  * in the fixed `.000Z` format sort lexicographically === chronologically, so the
  * string comparison `expires_at < nowIso` is a correct time comparison.
+ *
+ * Targets only status='held'. When the payments phase adds a held->pending_payment
+ * transition, decide whether stale pending_payment rows must also expire (and
+ * whether they carry expires_at) — this sweep does NOT cover them.
  */
 export async function runSweep(
   d1: D1Database, nowMs: number = Date.now(),
