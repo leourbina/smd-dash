@@ -1,0 +1,33 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "smb-dash-site",
+	// Custom Worker entry: EmDash's Astro fetch handler + a scheduled() sweep.
+	// Mirrors reference/emdash/demos/cloudflare/wrangler.jsonc (top-level `main`
+	// kept alongside the `cloudflare()` adapter in astro.config.mjs).
+	"main": "./src/worker.ts",
+	"compatibility_date": "2026-02-24",
+	"compatibility_flags": ["nodejs_compat"],
+	// Tenant id is a deploy-time var, NOT client input (PLATFORM_SPEC.v2 §7/§12).
+	// The scheduling plugin reads it from `env.TENANT_ID`; trusting a
+	// client-supplied tenant id would be a tenant-spoofing vector. One value per
+	// deployment (single-tenant-per-deployment model).
+	"vars": {
+		"TENANT_ID": "default"
+	},
+	// 1-minute cron drives the zero-traffic hold-expiry sweep in worker.ts.
+	"triggers": {
+		"crons": ["* * * * *"]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "smb-dash-db"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "smb-dash-media"
+		}
+	]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@smb/site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "wrangler dev",
+    "deploy": "astro build && wrangler deploy",
+    "typecheck": "astro check",
+    "test": "vitest run",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "13.6.0",
+    "@astrojs/react": "5.0.6",
+    "@emdash-cms/cloudflare": "0.15.0",
+    "@smb/core-domain": "workspace:*",
+    "@smb/db": "workspace:*",
+    "@smb/scheduling": "workspace:*",
+    "@smb/sweep": "workspace:*",
+    "astro": "6.4.2",
+    "emdash": "0.15.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.9",
+    "@cloudflare/workers-types": "4.20260305.1",
+    "wrangler": "4.95.0"
+  }
+}
